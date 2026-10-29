@@ -191,6 +191,9 @@
           <jvm>${project.basedir}/src/test/xvfb/bin/java</jvm>
           <systemPropertyVariables>
             <praksis.desktop.image>${project.build.directory}/praksis-desktop</praksis.desktop.image>
+            <!-- the runtime image of the core, built with './mvnw install' there; the end-to-end
+                 tests are skipped if it is not there -->
+            <praksis.core.image>${project.basedir}/../Praksis/praksis-dist/target/praksis</praksis.core.image>
           </systemPropertyVariables>
         </configuration>
         <executions>

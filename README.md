@@ -38,6 +38,12 @@ and the screens with real JavaFX controls. The tests that open windows run on a 
 (`xvfb-run`, if it is installed), never on yours; without it they are skipped. Java 25 is needed to
 build.
 
+The end-to-end tests (`EndToEndIT`) start the real daemon of the core in a home of their own and
+use the real window: a request for a permission is answered, a command is started from its form,
+and a view of a layer shows the mail of the Maildir module and files it. They need the runtime image
+of the core next to this repository (`../Praksis/praksis-dist/target/praksis`, built by
+`./mvnw install` there; `-Dpraksis.core.image=<dir>` says where else) and are skipped without it.
+
 ## Run
 
 ```
