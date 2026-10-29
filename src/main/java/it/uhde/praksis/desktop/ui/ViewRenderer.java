@@ -35,9 +35,10 @@ final class ViewRenderer {
   interface Host {
     /**
      * The person selected something: set the view parameter, put the parameters in {@code clear}
-     * back to their defaults, and ask for the view again.
+     * back to their defaults, and ask for the view again. If {@code then} is not null, that command
+     * is started as well.
      */
-    void select(String param, Object value, List<String> clear);
+    void select(String param, Object value, List<String> clear, ViewComponent.Action then);
 
     /** The person pressed a button of a row or of the view. */
     void act(ViewComponent.Action action);
@@ -102,6 +103,7 @@ final class ViewRenderer {
       case "detail" -> detail(c);
       case "button" -> button(c);
       case "form" -> form(c);
+      case "input" -> input(c);
       case "row" -> container(c, new HBox(12));
       case "column" -> container(c, new VBox(10));
       default -> {
@@ -233,7 +235,11 @@ final class ViewRenderer {
         .addListener(
             (o, was, now) -> {
               if (!selecting && now != null && now.select() != null) {
-                host.select(now.select().param(), now.select().value(), now.select().clear());
+                host.select(
+                    now.select().param(),
+                    now.select().value(),
+                    now.select().clear(),
+                    now.select().then());
               }
             });
   }
@@ -255,15 +261,40 @@ final class ViewRenderer {
     return grid;
   }
 
+  /** A button sets the state it names, then starts its command; either may be missing. */
   private Node button(ViewComponent c) {
     HBox box = new HBox(8);
-    for (ViewComponent.Action a : c.actions()) {
-      Button b = new Button(c.label() == null ? a.label() : c.label());
-      b.setDisable(Boolean.FALSE.equals(c.enabled()));
-      b.setOnAction(e -> host.act(a));
-      box.getChildren().add(b);
-    }
+    ViewComponent.Action action = c.actions().isEmpty() ? null : c.actions().get(0);
+    ViewComponent.Select sets = c.select();
+    String label = c.label() != null ? c.label() : action != null ? action.label() : "";
+    Button b = new Button(label);
+    b.setDisable(Boolean.FALSE.equals(c.enabled()));
+    b.setOnAction(
+        e -> {
+          if (sets != null) {
+            host.select(sets.param(), sets.value(), sets.clear(), sets.then());
+          }
+          if (action != null) {
+            host.act(action);
+          }
+        });
+    box.getChildren().add(b);
     return box;
+  }
+
+  /** A line of text that sets a view parameter when Enter is pressed (an empty one clears it). */
+  private Node input(ViewComponent c) {
+    javafx.scene.control.TextField field =
+        new javafx.scene.control.TextField(c.text() == null ? "" : c.text());
+    field.setPromptText(c.label() == null ? "" : c.label());
+    ViewComponent.Select sets = c.select();
+    field.setOnAction(
+        e -> {
+          if (!Objects.equals(state.get(sets.param()), field.getText())) {
+            host.select(sets.param(), field.getText(), sets.clear(), null);
+          }
+        });
+    return field;
   }
 
   private Node form(ViewComponent c) {

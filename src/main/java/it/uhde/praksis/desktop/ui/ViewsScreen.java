@@ -157,10 +157,14 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
   // ------------------------------------------------------------------ what the view asks for
 
   @Override
-  public void select(String param, Object value, List<String> clear) {
+  public void select(
+      String param, Object value, List<String> clear, Response.ViewComponent.Action then) {
     state.keySet().removeAll(clear);
     state.put(param, value);
     reloadShown();
+    if (then != null) {
+      act(then); // the view is drawn again when the command is done
+    }
   }
 
   @Override

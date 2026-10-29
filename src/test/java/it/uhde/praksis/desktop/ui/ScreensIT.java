@@ -822,6 +822,151 @@ class ScreensIT {
   }
 
   @Test
+  void aClickCanStartACommandAButtonCanSetStateAndAnInputSetsAParameterOnEnter() throws Exception {
+    var info = new Response.ViewList.ViewInfo("mail.inbox", "Mail", null, 1, "mine", List.of());
+    var read =
+        new Response.CommandList.Command(
+            "mail.read",
+            "Mark as read",
+            null,
+            "mine",
+            "local-write",
+            null,
+            List.of(new Response.CommandList.Param("message", "string", true, null, null)));
+    var then =
+        new Response.ViewComponent.Action("mail.read", "mail.read", Map.of("message", "m1"), null);
+    var list =
+        new Response.ViewComponent(
+            "list",
+            null,
+            null,
+            null,
+            null,
+            "No mail",
+            List.of(),
+            List.of(
+                new Response.ViewComponent.Row(
+                    List.of("Lunch", ""),
+                    new Response.ViewComponent.Select("message", "m1", List.of(), then),
+                    List.of())),
+            null,
+            null,
+            null,
+            null,
+            null);
+    var more =
+        new Response.ViewComponent(
+            "button",
+            null,
+            null,
+            "More",
+            true,
+            null,
+            null,
+            null,
+            null,
+            List.of(),
+            null,
+            null,
+            null,
+            null,
+            new Response.ViewComponent.Select("limit", 300, List.of("message")));
+    var input =
+        new Response.ViewComponent(
+            "input",
+            "",
+            null,
+            "Search",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            new Response.ViewComponent.Select("query", null));
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Views v -> new Response.ViewList(List.of(info));
+              case Request.Commands c -> new Response.CommandList(List.of(read));
+              case Request.ViewResolve v ->
+                  new Response.ResolvedView(
+                      "mail.inbox", "Mail", 1, List.of(), List.of(list, more, input), List.of());
+              case Request.RunCommand run -> new Response.CommandStarted("ev1");
+              case Request.Outcome o ->
+                  new Response.Outcome(
+                      true,
+                      List.of(
+                          new Response.LogLines.Line("t", "ev1", "mail.read", "mark", "OK", "x")));
+              default -> null;
+            });
+    ViewsScreen screen = onFx(() -> new ViewsScreen(link));
+    javafx.scene.layout.BorderPane root = new javafx.scene.layout.BorderPane();
+    onFx(
+        () -> {
+          root.setCenter(screen.content());
+          javafx.stage.Stage stage = new javafx.stage.Stage();
+          stage.setScene(new javafx.scene.Scene(root, 900, 600));
+          stage.show();
+          screen.refresh();
+          return null;
+        });
+    await("the first view", () -> screen.shown != null);
+
+    // opening a row sets the parameter and starts the command of the click
+    @SuppressWarnings("unchecked")
+    javafx.scene.control.ListView<Response.ViewComponent.Row> rows =
+        (javafx.scene.control.ListView<Response.ViewComponent.Row>)
+            onFx(() -> screen.shown.lookup(".list-view"));
+    onFx(
+        () -> {
+          rows.getSelectionModel().select(0);
+          return null;
+        });
+    awaitRequest(daemon, Request.RunCommand.class);
+    assertThat(last(Request.RunCommand.class).command()).isEqualTo("mail.read");
+    assertThat(last(Request.RunCommand.class).args()).isEqualTo(Map.of("message", "m1"));
+    assertThat(last(Request.ViewResolve.class).params()).containsEntry("message", "m1");
+
+    // a button without a command only sets state, and forgets what it says to clear
+    onFx(
+        () -> {
+          screen.shown.lookupAll(".button").stream()
+              .map(n -> (javafx.scene.control.Button) n)
+              .filter(b -> "More".equals(b.getText()))
+              .findFirst()
+              .orElseThrow()
+              .fire();
+          return null;
+        });
+    await(
+        "the state of the button",
+        () -> last(Request.ViewResolve.class).params().containsKey("limit"));
+    assertThat(last(Request.ViewResolve.class).params())
+        .containsEntry("limit", 300)
+        .doesNotContainKey("message");
+
+    // a line of input sets its parameter when Enter is pressed
+    onFx(
+        () -> {
+          javafx.scene.control.TextField field =
+              (javafx.scene.control.TextField) screen.shown.lookup(".text-field");
+          assertThat(field.getPromptText()).isEqualTo("Search");
+          field.setText("invoice");
+          field.fireEvent(
+              new javafx.event.ActionEvent(field, field)); // what Enter does in a text field
+          return null;
+        });
+    await(
+        "the search",
+        () -> "invoice".equals(last(Request.ViewResolve.class).params().get("query")));
+  }
+
+  @Test
   void aDaemonThatRefusesAViewForItsSchemaIsReported() throws Exception {
     var info = new Response.ViewList.ViewInfo("mail.inbox", "Mail", null, 1, "mine", List.of());
     daemon.handler(
