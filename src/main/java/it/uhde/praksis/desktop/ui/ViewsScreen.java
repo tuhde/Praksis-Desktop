@@ -41,6 +41,20 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
   private final Map<String, Object> state = new LinkedHashMap<>();
   private String shownView;
 
+  /**
+   * While a mouse button is down the view is not drawn again: choosing a row asks the daemon for
+   * the view, and the answer would replace the row that the person has pressed and may be about to
+   * drag. The answer waits until the button is up, the drag is over, or a few seconds have passed.
+   */
+  private boolean mouseDown;
+
+  private Response.ResolvedView deferred;
+  private final javafx.animation.PauseTransition deferralLimit =
+      new javafx.animation.PauseTransition(javafx.util.Duration.seconds(5));
+
+  /** What drew the view that is shown, for the keys it defines. */
+  private ViewRenderer renderer;
+
   /** State for the view that is about to be opened (a reply opens the writing view with a mail). */
   private Map<String, Object> pendingState;
 
@@ -86,7 +100,16 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
     VBox.setVgrow(pane, Priority.ALWAYS);
     SplitPane split = new SplitPane(list, right);
     split.setDividerPositions(0.2);
-    return framed(split);
+    VBox root = framed(split);
+    // the keys that a view gives to its buttons and inputs
+    root.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, this::shortcut);
+    root.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> mouseDown = true);
+    root.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, e -> released());
+    // a drag ends without a mouse release reaching the view
+    root.addEventFilter(javafx.scene.input.DragEvent.DRAG_DONE, e -> released());
+    root.addEventFilter(javafx.scene.input.DragEvent.DRAG_DROPPED, e -> released());
+    deferralLimit.setOnFinished(e -> released());
+    return root;
   }
 
   @Override
@@ -140,6 +163,44 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
     reloadShown();
   }
 
+  /**
+   * A key that the shown view gave to a button or an input. Nothing happens while text is being
+   * typed, or with Ctrl, Alt or Meta held down, which belong to the person and the system.
+   */
+  private void shortcut(javafx.scene.input.KeyEvent e) {
+    if (renderer == null || e.isControlDown() || e.isAltDown() || e.isMetaDown()) {
+      return;
+    }
+    javafx.scene.Node focus = list.getScene() == null ? null : list.getScene().getFocusOwner();
+    if (focus instanceof javafx.scene.control.TextInputControl) {
+      return;
+    }
+    Runnable action = renderer.shortcuts().get(keyName(e));
+    if (action != null) {
+      action.run();
+      e.consume();
+    }
+  }
+
+  /** The name a view uses for the key: the character, or one of a few names. */
+  static String keyName(javafx.scene.input.KeyEvent e) {
+    String text = e.getText();
+    if (text != null
+        && text.length() == 1
+        && !Character.isWhitespace(text.charAt(0))
+        && !Character.isISOControl(text.charAt(0))) {
+      return text;
+    }
+    return switch (e.getCode()) {
+      case DELETE -> "Delete";
+      case BACK_SPACE -> "Backspace";
+      case ENTER -> "Enter";
+      case ESCAPE -> "Escape";
+      case INSERT -> "Insert";
+      default -> "";
+    };
+  }
+
   /** Asks the daemon for the view with the state, and draws it. */
   void reloadShown() {
     String id = shownView;
@@ -154,11 +215,32 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
           if (!id.equals(shownView)) {
             return; // another view was opened meanwhile
           }
-          shown = new ViewRenderer(this, state).render(view);
-          pane.setContent(shown);
-          status.setText("");
-          clear();
+          if (mouseDown) {
+            deferred = view;
+            deferralLimit.playFromStart();
+            return;
+          }
+          draw(view);
         });
+  }
+
+  private void draw(Response.ResolvedView view) {
+    renderer = new ViewRenderer(this, state);
+    shown = renderer.render(view);
+    pane.setContent(shown);
+    status.setText("");
+    clear();
+  }
+
+  /** The mouse button is up (or a drag is over): draws what was waiting. */
+  private void released() {
+    mouseDown = false;
+    deferralLimit.stop();
+    Response.ResolvedView waiting = deferred;
+    deferred = null;
+    if (waiting != null && shownView != null && shownView.equals(waiting.id())) {
+      draw(waiting);
+    }
   }
 
   // ------------------------------------------------------------------ what the view asks for
@@ -250,6 +332,14 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
     } catch (java.io.IOException e) {
       // the daemon removes what is left after an hour
     }
+  }
+
+  /** A row was dropped on a row that accepts it: its command, with the dragged value. */
+  @Override
+  public void drop(Response.ViewComponent.Drop drop, String dragged) {
+    Map<String, Object> args = new LinkedHashMap<>(drop.args());
+    args.put(drop.param(), dragged);
+    act(new Response.ViewComponent.Action("Move", drop.command(), args, null));
   }
 
   @Override

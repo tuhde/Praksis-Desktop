@@ -1402,6 +1402,319 @@ class ScreensIT {
         });
   }
 
+  private static javafx.scene.input.KeyEvent key(
+      String text, javafx.scene.input.KeyCode code, boolean ctrl) {
+    return new javafx.scene.input.KeyEvent(
+        javafx.scene.input.KeyEvent.KEY_PRESSED, text, text, code, false, ctrl, false, false);
+  }
+
+  @Test
+  void keysThatAViewGivesToButtonsAndInputsWorkExceptWhileTypingOrWithCtrl() throws Exception {
+    var info = new Response.ViewList.ViewInfo("mail.reader", "Mail", null, 1, "mine", List.of());
+    var archive =
+        new Response.ViewComponent.Action("Archive", "mail.file", Map.of("message", "m1"), null);
+    var archiveButton =
+        new Response.ViewComponent(
+            "button",
+            null,
+            null,
+            "Archive",
+            true,
+            null,
+            null,
+            null,
+            null,
+            List.of(archive),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "a");
+    var disabledButton =
+        new Response.ViewComponent(
+            "button",
+            null,
+            null,
+            "Gone",
+            false,
+            null,
+            null,
+            null,
+            null,
+            List.of(new Response.ViewComponent.Action("Gone", "mail.nope", Map.of(), null)),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "g");
+    var search =
+        new Response.ViewComponent(
+            "input",
+            "",
+            null,
+            "Search",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            new Response.ViewComponent.Select("query", null),
+            null,
+            "/");
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Views v -> new Response.ViewList(List.of(info));
+              case Request.Commands c -> new Response.CommandList(List.of());
+              case Request.ViewResolve v ->
+                  new Response.ResolvedView(
+                      "mail.reader",
+                      "Mail",
+                      1,
+                      List.of(),
+                      List.of(archiveButton, disabledButton, search),
+                      List.of());
+              case Request.RunCommand run -> new Response.CommandStarted("ev1");
+              case Request.Outcome o ->
+                  new Response.Outcome(
+                      true,
+                      List.of(
+                          new Response.LogLines.Line("t", "ev1", "mail.file", "move", "OK", "x")));
+              default -> null;
+            });
+    ViewsScreen screen = onFx(() -> new ViewsScreen(link));
+    javafx.scene.layout.BorderPane root = new javafx.scene.layout.BorderPane();
+    onFx(
+        () -> {
+          root.setCenter(screen.content());
+          javafx.stage.Stage stage = new javafx.stage.Stage();
+          stage.setScene(new javafx.scene.Scene(root, 900, 600));
+          stage.show();
+          screen.refresh();
+          return null;
+        });
+    await("the view", () -> screen.shown != null && texts(screen.shown).contains("Archive"));
+
+    // the key presses the button
+    onFx(
+        () -> {
+          javafx.event.Event.fireEvent(screen.shown, key("a", javafx.scene.input.KeyCode.A, false));
+          return null;
+        });
+    awaitRequest(daemon, Request.RunCommand.class);
+    assertThat(last(Request.RunCommand.class).command()).isEqualTo("mail.file");
+    int runs =
+        (int) daemon.received().stream().filter(Request.RunCommand.class::isInstance).count();
+
+    // a button that is off does nothing, and neither does a key with Ctrl, or one nobody has
+    onFx(
+        () -> {
+          javafx.event.Event.fireEvent(screen.shown, key("g", javafx.scene.input.KeyCode.G, false));
+          return null;
+        });
+    onFx(
+        () -> {
+          javafx.event.Event.fireEvent(screen.shown, key("a", javafx.scene.input.KeyCode.A, true));
+          return null;
+        });
+    onFx(
+        () -> {
+          javafx.event.Event.fireEvent(screen.shown, key("z", javafx.scene.input.KeyCode.Z, false));
+          return null;
+        });
+    Thread.sleep(300);
+    assertThat(daemon.received().stream().filter(Request.RunCommand.class::isInstance).count())
+        .isEqualTo(runs);
+
+    // "/" goes to the search box; while typing there, "a" is a letter and not the button
+    onFx(
+        () -> {
+          javafx.event.Event.fireEvent(
+              screen.shown, key("/", javafx.scene.input.KeyCode.SLASH, false));
+          return null;
+        });
+    await(
+        "the focus in the search box",
+        () -> {
+          var f = screen.shown.lookup(".text-field");
+          return f != null && f.getScene().getFocusOwner() == f;
+        });
+    onFx(
+        () -> {
+          javafx.event.Event.fireEvent(
+              screen.shown.lookup(".text-field"), key("a", javafx.scene.input.KeyCode.A, false));
+          return null;
+        });
+    Thread.sleep(300);
+    assertThat(daemon.received().stream().filter(Request.RunCommand.class::isInstance).count())
+        .isEqualTo(runs);
+
+    assertThat(ViewsScreen.keyName(key("a", javafx.scene.input.KeyCode.A, false))).isEqualTo("a");
+    assertThat(ViewsScreen.keyName(key("", javafx.scene.input.KeyCode.DELETE, false)))
+        .isEqualTo("Delete");
+    assertThat(ViewsScreen.keyName(key("", javafx.scene.input.KeyCode.ESCAPE, false)))
+        .isEqualTo("Escape");
+    assertThat(ViewsScreen.keyName(key(" ", javafx.scene.input.KeyCode.SPACE, false))).isEmpty();
+  }
+
+  private static javafx.scene.input.MouseEvent mouse(
+      javafx.event.EventType<javafx.scene.input.MouseEvent> type) {
+    return new javafx.scene.input.MouseEvent(
+        type,
+        0,
+        0,
+        0,
+        0,
+        javafx.scene.input.MouseButton.PRIMARY,
+        1,
+        false,
+        false,
+        false,
+        false,
+        type == javafx.scene.input.MouseEvent.MOUSE_PRESSED,
+        false,
+        false,
+        false,
+        false,
+        true,
+        null);
+  }
+
+  @Test
+  void theViewIsNotDrawnAgainWhileAMouseButtonIsDownSoThatADragIsNotBroken() throws Exception {
+    var info = new Response.ViewList.ViewInfo("mail.reader", "Mail", null, 1, "mine", List.of());
+    var text =
+        new Response.ViewComponent(
+            "text", "hello", "normal", null, null, null, null, null, null, null, null, null, null);
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Views v -> new Response.ViewList(List.of(info));
+              case Request.Commands c -> new Response.CommandList(List.of());
+              case Request.ViewResolve v ->
+                  new Response.ResolvedView(
+                      "mail.reader", "Mail", 1, List.of(), List.of(text), List.of());
+              default -> null;
+            });
+    ViewsScreen screen = onFx(() -> new ViewsScreen(link));
+    javafx.scene.layout.BorderPane root = new javafx.scene.layout.BorderPane();
+    onFx(
+        () -> {
+          root.setCenter(screen.content());
+          javafx.stage.Stage stage = new javafx.stage.Stage();
+          stage.setScene(new javafx.scene.Scene(root, 900, 600));
+          stage.show();
+          screen.refresh();
+          return null;
+        });
+    await("the view", () -> screen.shown != null);
+    javafx.scene.Node first = onFx(() -> screen.shown);
+    long asked = daemon.received().stream().filter(Request.ViewResolve.class::isInstance).count();
+
+    // the button is down: the answer comes and waits
+    onFx(
+        () -> {
+          javafx.event.Event.fireEvent(
+              screen.shown, mouse(javafx.scene.input.MouseEvent.MOUSE_PRESSED));
+          return null;
+        });
+    onFx(
+        () -> {
+          screen.reloadShown();
+          return null;
+        });
+    await(
+        "the answer",
+        () ->
+            daemon.received().stream().filter(Request.ViewResolve.class::isInstance).count()
+                > asked);
+    Thread.sleep(400);
+    assertThat(onFx(() -> screen.shown)).isSameAs(first);
+
+    // the button is up: it is drawn
+    onFx(
+        () -> {
+          javafx.event.Event.fireEvent(
+              screen.shown, mouse(javafx.scene.input.MouseEvent.MOUSE_RELEASED));
+          return null;
+        });
+    await("the view drawn again", () -> screen.shown != first);
+  }
+
+  @Test
+  void aDroppedRowStartsItsCommandWithTheDraggedValueAndOnlyOurOwnDropsCount() throws Exception {
+    var target =
+        new Response.ViewComponent.Row(
+            List.of("Archive", ""),
+            null,
+            List.of(),
+            false,
+            null,
+            new Response.ViewComponent.Drop("mail.file", "message", Map.of("folder", "Archive")));
+    var plain = new Response.ViewComponent.Row(List.of("Lists", ""), null, List.of());
+    // the rules for taking a drop: a row with a drop, something of ours, from this program
+    assertThat(ViewRenderer.acceptsDrop(target, new Object(), true)).isTrue();
+    assertThat(ViewRenderer.acceptsDrop(plain, new Object(), true)).isFalse();
+    assertThat(ViewRenderer.acceptsDrop(target, new Object(), false)).isFalse();
+    assertThat(ViewRenderer.acceptsDrop(target, null, true)).isFalse(); // from another program
+    assertThat(ViewRenderer.acceptsDrop(null, new Object(), true)).isFalse();
+
+    var file =
+        new Response.CommandList.Command(
+            "mail.file",
+            "File",
+            null,
+            "mine",
+            "local-write",
+            null,
+            List.of(
+                new Response.CommandList.Param("message", "string", true, null, null),
+                new Response.CommandList.Param("folder", "string", false, "Archive", null)));
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Views v -> new Response.ViewList(List.of());
+              case Request.Commands c -> new Response.CommandList(List.of(file));
+              case Request.RunCommand run -> new Response.CommandStarted("ev1");
+              case Request.Outcome o ->
+                  new Response.Outcome(
+                      true,
+                      List.of(
+                          new Response.LogLines.Line("t", "ev1", "mail.file", "move", "OK", "x")));
+              default -> null;
+            });
+    ViewsScreen screen = onFx(() -> new ViewsScreen(link));
+    onFx(
+        () -> {
+          screen.content();
+          screen.refresh();
+          return null;
+        });
+    await("the commands", () -> true);
+    Thread.sleep(300);
+
+    onFx(
+        () -> {
+          screen.drop(target.drop(), "/mail/cur/1.a:2,S");
+          return null;
+        });
+
+    awaitRequest(daemon, Request.RunCommand.class);
+    assertThat(last(Request.RunCommand.class).command()).isEqualTo("mail.file");
+    assertThat(last(Request.RunCommand.class).args())
+        .containsEntry("folder", "Archive")
+        .containsEntry("message", "/mail/cur/1.a:2,S");
+  }
+
   @Test
   void aDaemonThatRefusesAViewForItsSchemaIsReported() throws Exception {
     var info = new Response.ViewList.ViewInfo("mail.inbox", "Mail", null, 1, "mine", List.of());

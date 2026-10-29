@@ -43,6 +43,9 @@ final class ViewRenderer {
     /** The person pressed a button of a row or of the view. */
     void act(ViewComponent.Action action);
 
+    /** A row was dragged onto a row that accepts it: start the command with the dragged value. */
+    void drop(ViewComponent.Drop drop, String dragged);
+
     /** The person asked to save a file that the view offers. */
     void download(ViewComponent.Download download);
 
@@ -64,9 +67,19 @@ final class ViewRenderer {
     List<Response.CommandList.Command> commands();
   }
 
+  /** What is dragged from one row to another; only the program itself makes and takes it. */
+  private static final javafx.scene.input.DataFormat DRAGGED =
+      new javafx.scene.input.DataFormat("application/x-praksis-dragged-row");
+
   private final Host host;
   private final Map<String, Object> state;
+  private final Map<String, Runnable> shortcuts = new java.util.LinkedHashMap<>();
   private boolean selecting;
+
+  /** The keys of the parts of the view drawn so far, and what each one does. */
+  Map<String, Runnable> shortcuts() {
+    return shortcuts;
+  }
 
   ViewRenderer(Host host, Map<String, Object> state) {
     this.host = host;
@@ -177,14 +190,18 @@ final class ViewRenderer {
       table.getColumns().add(col);
     }
     table.setRowFactory(
-        t ->
-            new javafx.scene.control.TableRow<>() {
-              @Override
-              protected void updateItem(ViewComponent.Row row, boolean empty) {
-                super.updateItem(row, empty);
-                setStyle(!empty && row != null && row.emphasis() ? "-fx-font-weight: bold;" : "");
-              }
-            });
+        t -> {
+          javafx.scene.control.TableRow<ViewComponent.Row> tableRow =
+              new javafx.scene.control.TableRow<>() {
+                @Override
+                protected void updateItem(ViewComponent.Row row, boolean empty) {
+                  super.updateItem(row, empty);
+                  setStyle(!empty && row != null && row.emphasis() ? "-fx-font-weight: bold;" : "");
+                }
+              };
+          dragAndDrop(tableRow);
+          return tableRow;
+        });
     table.getItems().setAll(c.rows());
     if (c.width() == null) {
       table.setPrefWidth(640);
@@ -198,34 +215,93 @@ final class ViewRenderer {
     ListView<ViewComponent.Row> list = new ListView<>();
     list.setPlaceholder(new Label(c.empty() == null ? "Nothing to show." : c.empty()));
     list.setCellFactory(
-        v ->
-            new ListCell<>() {
-              @Override
-              protected void updateItem(ViewComponent.Row row, boolean empty) {
-                super.updateItem(row, empty);
-                if (empty || row == null) {
-                  setGraphic(null);
-                  return;
+        v -> {
+          ListCell<ViewComponent.Row> cell =
+              new ListCell<>() {
+                @Override
+                protected void updateItem(ViewComponent.Row row, boolean empty) {
+                  super.updateItem(row, empty);
+                  if (empty || row == null) {
+                    setGraphic(null);
+                    return;
+                  }
+                  Label title = new Label(String.valueOf(row.cells().get(0)));
+                  title.setStyle(row.emphasis() ? "-fx-font-weight: bold;" : "");
+                  Label sub =
+                      new Label(String.valueOf(row.cells().size() > 1 ? row.cells().get(1) : ""));
+                  sub.setStyle("-fx-text-fill: #777777;");
+                  VBox text = new VBox(2, title, sub);
+                  HBox.setHgrow(text, Priority.ALWAYS);
+                  HBox line = new HBox(8, text);
+                  line.setAlignment(Pos.CENTER_LEFT);
+                  for (ViewComponent.Action a : row.actions()) {
+                    line.getChildren().add(actionButton(a));
+                  }
+                  setGraphic(line);
                 }
-                Label title = new Label(String.valueOf(row.cells().get(0)));
-                title.setStyle(row.emphasis() ? "-fx-font-weight: bold;" : "");
-                Label sub =
-                    new Label(String.valueOf(row.cells().size() > 1 ? row.cells().get(1) : ""));
-                sub.setStyle("-fx-text-fill: #777777;");
-                VBox text = new VBox(2, title, sub);
-                HBox.setHgrow(text, Priority.ALWAYS);
-                HBox line = new HBox(8, text);
-                line.setAlignment(Pos.CENTER_LEFT);
-                for (ViewComponent.Action a : row.actions()) {
-                  line.getChildren().add(actionButton(a));
-                }
-                setGraphic(line);
-              }
-            });
+              };
+          dragAndDrop(cell);
+          return cell;
+        });
     list.getItems().setAll(c.rows());
     selectable(c, list.getSelectionModel(), list.getItems());
     list.setPrefHeight(Math.max(120, Math.min(400, 20 + 48 * c.rows().size())));
     return list;
+  }
+
+  /**
+   * Lets a row be dragged (if it has a value to drag) and accept a dragged row (if it has a drop).
+   * Only a row of this program can be dropped: a drag that comes from another program is refused,
+   * so that nothing outside can start a command.
+   */
+  private void dragAndDrop(javafx.scene.control.Cell<ViewComponent.Row> cell) {
+    cell.setOnDragDetected(
+        e -> {
+          ViewComponent.Row row = cell.getItem();
+          if (row == null || row.drag() == null) {
+            return;
+          }
+          javafx.scene.input.Dragboard board =
+              cell.startDragAndDrop(javafx.scene.input.TransferMode.MOVE);
+          javafx.scene.input.ClipboardContent content = new javafx.scene.input.ClipboardContent();
+          content.put(DRAGGED, String.valueOf(row.drag()));
+          board.setContent(content);
+          e.consume();
+        });
+    cell.setOnDragOver(
+        e -> {
+          if (acceptsDrop(
+              cell.getItem(), e.getGestureSource(), e.getDragboard().hasContent(DRAGGED))) {
+            e.acceptTransferModes(javafx.scene.input.TransferMode.MOVE);
+            cell.setOpacity(0.6); // this is where it will go
+          }
+          e.consume();
+        });
+    cell.setOnDragExited(e -> cell.setOpacity(1));
+    cell.setOnDragDropped(
+        e -> {
+          javafx.scene.input.Dragboard board = e.getDragboard();
+          boolean done = false;
+          if (acceptsDrop(cell.getItem(), e.getGestureSource(), board.hasContent(DRAGGED))) {
+            dropped(cell.getItem(), String.valueOf(board.getContent(DRAGGED)));
+            done = true;
+          }
+          cell.setOpacity(1);
+          e.setDropCompleted(done);
+          e.consume();
+        });
+  }
+
+  /**
+   * Whether a row takes a drop: it has one, something of ours is dragged, and it came from here.
+   */
+  static boolean acceptsDrop(ViewComponent.Row target, Object gestureSource, boolean ours) {
+    return target != null && target.drop() != null && ours && gestureSource != null;
+  }
+
+  /** A dragged value was dropped on the row. */
+  void dropped(ViewComponent.Row target, String dragged) {
+    host.drop(target.drop(), dragged);
   }
 
   /** A click on a row sets the view parameter; the row that is selected now is shown selected. */
@@ -298,6 +374,15 @@ final class ViewRenderer {
           }
         });
     box.getChildren().add(b);
+    if (c.key() != null) {
+      shortcuts.put(
+          c.key(),
+          () -> {
+            if (!b.isDisabled()) {
+              b.fire();
+            }
+          });
+    }
     return box;
   }
 
@@ -313,6 +398,14 @@ final class ViewRenderer {
             host.select(sets.param(), field.getText(), sets.clear(), null);
           }
         });
+    if (c.key() != null) {
+      shortcuts.put(
+          c.key(),
+          () -> {
+            field.requestFocus();
+            field.selectAll();
+          });
+    }
     return field;
   }
 
@@ -350,7 +443,17 @@ final class ViewRenderer {
     }
     Label title = new Label(f.title());
     title.setStyle("-fx-font-weight: bold;");
-    return new VBox(6, title, form.node(), buttons, problem);
+    VBox box = new VBox(6, title, form.node(), buttons, problem);
+    // Ctrl+Enter presses the main button, wherever in the form the person is typing
+    box.addEventFilter(
+        javafx.scene.input.KeyEvent.KEY_PRESSED,
+        e -> {
+          if (e.isControlDown() && e.getCode() == javafx.scene.input.KeyCode.ENTER) {
+            ((Button) buttons.getChildren().get(0)).fire();
+            e.consume();
+          }
+        });
+    return box;
   }
 
   /**
