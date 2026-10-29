@@ -33,8 +33,11 @@ import javafx.scene.layout.VBox;
 final class ViewRenderer {
   /** What the drawn view can ask for. */
   interface Host {
-    /** The person selected something: set the view parameter and ask for the view again. */
-    void select(String param, Object value);
+    /**
+     * The person selected something: set the view parameter, put the parameters in {@code clear}
+     * back to their defaults, and ask for the view again.
+     */
+    void select(String param, Object value, List<String> clear);
 
     /** The person pressed a button of a row or of the view. */
     void act(ViewComponent.Action action);
@@ -82,6 +85,16 @@ final class ViewRenderer {
       l.setWrapText(true);
       return l;
     }
+    Node node = part(c);
+    if (c.width() != null && node instanceof javafx.scene.layout.Region region) {
+      region.setMinWidth(c.width());
+      region.setPrefWidth(c.width());
+      region.setMaxWidth(c.width());
+    }
+    return node;
+  }
+
+  private Node part(ViewComponent c) {
     return switch (c.type()) {
       case "text" -> text(c);
       case "table" -> table(c);
@@ -103,7 +116,7 @@ final class ViewRenderer {
   private Node container(ViewComponent c, javafx.scene.layout.Pane pane) {
     for (ViewComponent child : c.children()) {
       Node node = component(child);
-      HBox.setHgrow(node, Priority.ALWAYS);
+      HBox.setHgrow(node, child.width() == null ? Priority.ALWAYS : Priority.NEVER);
       VBox.setVgrow(node, Priority.SOMETIMES);
       pane.getChildren().add(node);
     }
@@ -146,9 +159,19 @@ final class ViewRenderer {
       col.setSortable(false);
       table.getColumns().add(col);
     }
+    table.setRowFactory(
+        t ->
+            new javafx.scene.control.TableRow<>() {
+              @Override
+              protected void updateItem(ViewComponent.Row row, boolean empty) {
+                super.updateItem(row, empty);
+                setStyle(!empty && row != null && row.emphasis() ? "-fx-font-weight: bold;" : "");
+              }
+            });
     table.getItems().setAll(c.rows());
-    table.setMinWidth(480);
-    table.setPrefWidth(640);
+    if (c.width() == null) {
+      table.setPrefWidth(640);
+    }
     selectable(c, table.getSelectionModel(), table.getItems());
     table.setPrefHeight(Math.max(120, Math.min(400, 40 + 26 * c.rows().size())));
     return table;
@@ -168,7 +191,7 @@ final class ViewRenderer {
                   return;
                 }
                 Label title = new Label(String.valueOf(row.cells().get(0)));
-                title.setStyle("-fx-font-weight: bold;");
+                title.setStyle(row.emphasis() ? "-fx-font-weight: bold;" : "");
                 Label sub =
                     new Label(String.valueOf(row.cells().size() > 1 ? row.cells().get(1) : ""));
                 sub.setStyle("-fx-text-fill: #777777;");
@@ -210,7 +233,7 @@ final class ViewRenderer {
         .addListener(
             (o, was, now) -> {
               if (!selecting && now != null && now.select() != null) {
-                host.select(now.select().param(), now.select().value());
+                host.select(now.select().param(), now.select().value(), now.select().clear());
               }
             });
   }
