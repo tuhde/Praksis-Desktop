@@ -30,6 +30,11 @@ abstract class Screen {
     message.setPadding(new Insets(4, 0, 0, 0));
   }
 
+  /** The connection to the daemon. */
+  final Link link() {
+    return link;
+  }
+
   /** The title of the tab. */
   abstract String title();
 
@@ -76,6 +81,11 @@ abstract class Screen {
   final void said(String text) {
     message.setStyle("-fx-text-fill: #1e6b3a;");
     message.setText(text);
+  }
+
+  /** The line below the screen, for tests. */
+  final String message() {
+    return message.getText();
   }
 
   final void clear() {

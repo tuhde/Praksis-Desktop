@@ -474,4 +474,402 @@ class ScreensIT {
     assertThat(updates.get(1).acceptNewAccess()).isTrue();
     assertThat(asked).anyMatch(a -> a.startsWith("confirm: Update anyway?"));
   }
+
+  // ---------------------------------------------------------------- forms, commands and views
+
+  private static List<Response.CommandList.Param> formParams() {
+    return List.of(
+        new Response.CommandList.Param("message", "string", true, null, "The mail"),
+        new Response.CommandList.Param("count", "int", false, "3", null),
+        new Response.CommandList.Param("ratio", "double", false, null, null),
+        new Response.CommandList.Param("flag", "bool", false, "true", null),
+        new Response.CommandList.Param("when", "timestamp", false, null, null),
+        new Response.CommandList.Param("tags", "list", false, null, null),
+        new Response.CommandList.Param("meta", "map", false, null, null));
+  }
+
+  /** The control of the n-th row of a form. */
+  private static javafx.scene.Node field(Forms.Form form, int row) {
+    return ((javafx.scene.layout.GridPane) form.node())
+        .getChildren().stream()
+            .filter(
+                n ->
+                    javafx.scene.layout.GridPane.getRowIndex(n) != null
+                        && javafx.scene.layout.GridPane.getRowIndex(n) == row
+                        && javafx.scene.layout.GridPane.getColumnIndex(n) == 1)
+            .findFirst()
+            .orElseThrow();
+  }
+
+  @Test
+  void aFormGivesTheValuesTypedAndSaysWhatIsWrongInWords() throws Exception {
+    Forms.Form form = onFx(() -> Forms.build(formParams(), Map.of("message", "m1")));
+
+    // what the person did not touch: the defaults, typed; optional empty fields are left out
+    assertThat(onFx(() -> form.collect().call()))
+        .containsEntry("message", "m1")
+        .containsEntry("count", 3L)
+        .containsEntry("flag", true)
+        .doesNotContainKeys("ratio", "when", "tags", "meta");
+
+    onFx(
+        () -> {
+          ((javafx.scene.control.TextField) field(form, 0)).setText("m2");
+          ((javafx.scene.control.TextField) field(form, 1)).setText("42");
+          ((javafx.scene.control.TextField) field(form, 2)).setText("0.5");
+          ((javafx.scene.control.CheckBox) field(form, 3)).setSelected(false);
+          ((javafx.scene.control.TextField) field(form, 4)).setText("2026-01-31T10:00:00Z");
+          ((javafx.scene.control.TextArea) field(form, 5)).setText("[\"a\", \"b\"]");
+          ((javafx.scene.control.TextArea) field(form, 6)).setText("{\"k\": 1}");
+          return null;
+        });
+    Map<String, Object> values = onFx(() -> form.collect().call());
+    assertThat(values)
+        .containsEntry("message", "m2")
+        .containsEntry("count", 42L)
+        .containsEntry("ratio", 0.5)
+        .containsEntry("flag", false)
+        .containsEntry("when", "2026-01-31T10:00:00Z")
+        .containsEntry("tags", List.of("a", "b"))
+        .containsEntry("meta", Map.of("k", 1));
+
+    onFx(
+        () -> {
+          ((javafx.scene.control.TextField) field(form, 0)).setText("");
+          ((javafx.scene.control.TextField) field(form, 1)).setText("many");
+          ((javafx.scene.control.TextField) field(form, 4)).setText("yesterday");
+          ((javafx.scene.control.TextArea) field(form, 5)).setText("{}");
+          ((javafx.scene.control.TextArea) field(form, 6)).setText("{oops");
+          return null;
+        });
+    String problems =
+        org.junit.jupiter.api.Assertions.assertThrows(
+                Exception.class, () -> onFx(() -> form.collect().call()))
+            .getCause()
+            .getMessage();
+    assertThat(problems)
+        .contains("The mail is needed.")
+        .contains("count must be a whole number.")
+        .contains("when must be a time like")
+        .contains("tags must be a list")
+        .contains("meta is not valid JSON");
+  }
+
+  @Test
+  void aCommandHasAFormAndShowsWhatTheDaemonDid() throws Exception {
+    var file =
+        new Response.CommandList.Command(
+            "mail.file",
+            "File a mail",
+            "Moves one mail.",
+            "mine",
+            "local-write",
+            null,
+            List.of(
+                new Response.CommandList.Param("message", "string", true, null, "The mail"),
+                new Response.CommandList.Param("count", "int", false, null, null)));
+    var held =
+        new Response.CommandList.Command(
+            "mail.held", "Held", null, "mine", "local-write", "no grant for mail.move", List.of());
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Commands c -> new Response.CommandList(List.of(file, held));
+              case Request.RunCommand run -> new Response.CommandStarted("ev1");
+              case Request.Outcome o ->
+                  new Response.Outcome(
+                      true,
+                      List.of(
+                          new Response.LogLines.Line(
+                              "t", "ev1", "mail.file", "move", "OK", "mail.move")));
+              default -> null;
+            });
+    CommandsScreen screen = onFx(() -> new CommandsScreen(link));
+    onFx(screen::content);
+    onFx(
+        () -> {
+          screen.refresh();
+          return null;
+        });
+    await("the commands", () -> screen.table.getItems().size() == 2);
+
+    // the first command is selected at once; a refused one cannot be run
+    assertThat(onFx(() -> screen.table.getSelectionModel().getSelectedIndex())).isZero();
+    assertThat(onFx(() -> screen.run.isDisable())).isFalse();
+    onFx(
+        () -> {
+          screen.table.getSelectionModel().select(1);
+          return null;
+        });
+    assertThat(onFx(() -> screen.run.isDisable())).isTrue();
+    assertThat(onFx(() -> screen.message())).contains("no grant for mail.move");
+
+    onFx(
+        () -> {
+          screen.table.getSelectionModel().select(0);
+          return null;
+        });
+    assertThat(onFx(() -> screen.run.isDisable())).isFalse();
+
+    // a missing argument is said before anything is sent
+    onFx(
+        () -> {
+          screen.run.fire();
+          return null;
+        });
+    assertThat(onFx(() -> screen.message())).contains("The mail is needed.");
+    assertThat(daemon.received()).noneMatch(r -> r instanceof Request.RunCommand);
+
+    // fill the form in and run it
+    Forms.Form form = onFx(screen::form);
+    onFx(
+        () -> {
+          ((javafx.scene.control.TextField) field(form, 0)).setText("m9");
+          screen.run.fire();
+          return null;
+        });
+    awaitRequest(daemon, Request.RunCommand.class);
+    assertThat(last(Request.RunCommand.class))
+        .isEqualTo(new Request.RunCommand("mail.file", Map.of("message", "m9"), "praksis-desktop"));
+    try {
+      await("the result", () -> screen.result.getText().contains("OK  move: mail.move"));
+    } catch (AssertionError e) {
+      throw new AssertionError(
+          e.getMessage()
+              + " / message: "
+              + onFx(screen::message)
+              + " / result: "
+              + onFx(() -> screen.result.getText()),
+          e);
+    }
+    assertThat(onFx(() -> screen.message())).isEqualTo("Done.");
+  }
+
+  // ------------------------------------------------------------------------------- views
+
+  private static Response.ViewComponent part(String type) {
+    return new Response.ViewComponent(
+        type, null, null, null, null, null, null, null, null, null, null, null, null);
+  }
+
+  private Response.ResolvedView resolved(Object selected) {
+    var action =
+        new Response.ViewComponent.Action(
+            "Archive", "mail.file", Map.of("message", "m1"), "Move it?");
+    var rows =
+        List.of(
+            new Response.ViewComponent.Row(
+                List.of("ann@example.org", "Lunch", 2048L),
+                new Response.ViewComponent.Select("message", "m1"),
+                List.of(action)),
+            new Response.ViewComponent.Row(
+                List.of("bob@example.org", "Minutes", 10L),
+                new Response.ViewComponent.Select("message", "m2"),
+                List.of()));
+    var table =
+        new Response.ViewComponent(
+            "table",
+            null,
+            null,
+            null,
+            null,
+            "No mail",
+            List.of(
+                new Response.ViewComponent.Column("From", "text"),
+                new Response.ViewComponent.Column("Subject", "text"),
+                new Response.ViewComponent.Column("Size", "bytes")),
+            rows,
+            null,
+            null,
+            null,
+            null,
+            null);
+    var text =
+        new Response.ViewComponent(
+            "text",
+            "Selected: " + selected,
+            "title",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+    var broken =
+        new Response.ViewComponent(
+            "table",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "no such key: items");
+    return new Response.ResolvedView(
+        "mail.inbox",
+        "Mail",
+        1,
+        List.of(),
+        List.of(text, table, part("gauge"), broken),
+        List.of("source 'x': down"));
+  }
+
+  @Test
+  void aViewIsDrawnFromWhatTheDaemonResolvedAndAClickAsksForItAgainWithTheNewState()
+      throws Exception {
+    var info = new Response.ViewList.ViewInfo("mail.inbox", "Mail", null, 1, "mine", List.of());
+    var newer =
+        new Response.ViewList.ViewInfo("mail.new", "From the future", null, 2, "mine", List.of());
+    var file =
+        new Response.CommandList.Command(
+            "mail.file",
+            "File a mail",
+            null,
+            "mine",
+            "local-write",
+            null,
+            List.of(new Response.CommandList.Param("message", "string", true, null, null)));
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Views v -> new Response.ViewList(List.of(info, newer));
+              case Request.Commands c -> new Response.CommandList(List.of(file));
+              case Request.ViewResolve v -> resolved(v.params().get("message"));
+              case Request.RunCommand run -> new Response.CommandStarted("ev1");
+              case Request.Outcome o ->
+                  new Response.Outcome(
+                      true,
+                      List.of(
+                          new Response.LogLines.Line("t", "ev1", "mail.file", "move", "OK", "x")));
+              default -> null;
+            });
+    ViewsScreen screen = onFx(() -> new ViewsScreen(link));
+    javafx.scene.layout.BorderPane root = new javafx.scene.layout.BorderPane();
+    onFx(
+        () -> {
+          root.setCenter(screen.content());
+          javafx.stage.Stage stage = new javafx.stage.Stage();
+          stage.setScene(new javafx.scene.Scene(root, 900, 600));
+          stage.show();
+          screen.refresh();
+          return null;
+        });
+    await("the first view", () -> screen.shown != null);
+
+    // what the daemon resolved is drawn, and what this program does not know is said so
+    assertThat(onFx(() -> texts(screen.shown)))
+        .contains("Selected: null", "ann@example.org", "Lunch", "2 KB");
+    assertThat(onFx(() -> texts(screen.shown)))
+        .anyMatch(t -> t.contains("a part of the type 'gauge'"))
+        .anyMatch(t -> t.contains("table: no such key: items"))
+        .anyMatch(t -> t.contains("! source 'x': down"));
+
+    // a click on a row sets the view parameter and asks for the view again
+    @SuppressWarnings("unchecked")
+    javafx.scene.control.TableView<Response.ViewComponent.Row> table =
+        (javafx.scene.control.TableView<Response.ViewComponent.Row>)
+            onFx(() -> screen.shown.lookup(".table-view"));
+    onFx(
+        () -> {
+          table.getSelectionModel().select(1);
+          return null;
+        });
+    await(
+        "the second request",
+        () ->
+            daemon.received().stream().filter(Request.ViewResolve.class::isInstance).count() >= 2);
+    assertThat(last(Request.ViewResolve.class).params()).containsEntry("message", "m2");
+    assertThat(last(Request.ViewResolve.class).maxSchema()).isEqualTo(1);
+    await("the new state", () -> texts(screen.shown).contains("Selected: m2"));
+
+    // the button of a row starts the command with the arguments of the view, after asking
+    await("the buttons of the rows", () -> screen.shown.lookupAll(".button").size() >= 1);
+    onFx(
+        () -> {
+          ((javafx.scene.control.Button) screen.shown.lookupAll(".button").iterator().next())
+              .fire();
+          return null;
+        });
+    awaitRequest(daemon, Request.RunCommand.class);
+    assertThat(last(Request.RunCommand.class).args()).isEqualTo(Map.of("message", "m1"));
+    assertThat(asked).anyMatch(a -> a.startsWith("confirm: Archive"));
+    await(
+        "the view to be asked for again",
+        () ->
+            daemon.received().stream().filter(Request.ViewResolve.class::isInstance).count() >= 3);
+
+    // a view for a newer schema is not asked for, and the person is told
+    onFx(
+        () -> {
+          screen.list.getSelectionModel().select(1);
+          return null;
+        });
+    await("the message", () -> screen.message().contains("UI schema 2"));
+    assertThat(
+            daemon.received().stream()
+                .filter(Request.ViewResolve.class::isInstance)
+                .map(r -> ((Request.ViewResolve) r).view()))
+        .doesNotContain("mail.new");
+  }
+
+  @Test
+  void aDaemonThatRefusesAViewForItsSchemaIsReported() throws Exception {
+    var info = new Response.ViewList.ViewInfo("mail.inbox", "Mail", null, 1, "mine", List.of());
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Views v -> new Response.ViewList(List.of(info));
+              case Request.Commands c -> new Response.CommandList(List.of());
+              case Request.ViewResolve v ->
+                  new Response.Error(
+                      "view 'mail.inbox' is written for UI schema 3 but this frontend understands up to 1");
+              default -> null;
+            });
+    ViewsScreen screen = onFx(() -> new ViewsScreen(link));
+    onFx(screen::content);
+    onFx(
+        () -> {
+          screen.refresh();
+          return null;
+        });
+    await("the message", () -> screen.message().contains("UI schema 3"));
+    assertThat(onFx(() -> screen.shown)).isNull();
+  }
+
+  /** The texts of the labels, cells and buttons below a node. */
+  private static List<String> texts(javafx.scene.Node root) {
+    List<String> out = new ArrayList<>();
+    collect(root, out);
+    return out;
+  }
+
+  private static void collect(javafx.scene.Node node, List<String> out) {
+    if (node instanceof javafx.scene.control.Labeled l && l.getText() != null) {
+      out.add(l.getText());
+    }
+    if (node instanceof javafx.scene.control.TableView<?> t) {
+      for (Object row : t.getItems()) {
+        if (row instanceof Response.ViewComponent.Row r) {
+          for (int i = 0; i < r.cells().size(); i++) {
+            String format = t.getColumns().size() > i ? null : null;
+            out.add(CellFormat.format(r.cells().get(i), i == 2 ? "bytes" : null));
+          }
+        }
+      }
+    }
+    if (node instanceof javafx.scene.Parent p) {
+      for (javafx.scene.Node child : p.getChildrenUnmodifiable()) {
+        collect(child, out);
+      }
+    }
+  }
 }

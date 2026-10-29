@@ -132,6 +132,8 @@ public final class App extends Application {
             new ShadowScreen(link),
             new GrantsScreen(link),
             new LogScreen(link),
+            new CommandsScreen(link),
+            new ViewsScreen(link),
             new ProposalsScreen(link));
     TabPane tabs = new TabPane(new Tab("Overview", overview()));
     tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);

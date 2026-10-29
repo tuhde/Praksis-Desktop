@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: Apache-2.0
+package it.uhde.praksis.desktop.ui;
+
+import it.uhde.praksis.desktop.link.Link;
+import it.uhde.praksis.protocol.Request;
+import it.uhde.praksis.protocol.Response;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
+import javafx.scene.Node;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
+import javafx.scene.control.ListView;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.SplitPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
+
+/**
+ * The views of the ruleset: screens that layers describe and the daemon fills with data. This
+ * screen only draws what the daemon resolved. The state of a view (for example the selected mail)
+ * is kept here and sent with every request for the view, which is how a click on a row changes what
+ * the other parts show.
+ */
+final class ViewsScreen extends Screen implements ViewRenderer.Host {
+  /** The newest UI schema this program understands. */
+  static final int SCHEMA = 1;
+
+  private final ObservableList<Response.ViewList.ViewInfo> views =
+      FXCollections.observableArrayList();
+  final ListView<Response.ViewList.ViewInfo> list = new ListView<>(views);
+  private final ScrollPane pane = new ScrollPane();
+  private final Label status = new Label();
+  private List<Response.CommandList.Command> commands = List.of();
+  private final Map<String, Object> state = new LinkedHashMap<>();
+  private String shownView;
+
+  /** The rendered view's top node, for tests. */
+  Node shown;
+
+  ViewsScreen(Link link) {
+    super(link);
+  }
+
+  @Override
+  String title() {
+    return "Views";
+  }
+
+  @Override
+  Set<String> topics() {
+    return Set.of("events", "approvals");
+  }
+
+  @Override
+  Node content() {
+    list.setPlaceholder(new Label("No views."));
+    list.setPrefWidth(200);
+    list.setCellFactory(
+        v ->
+            new ListCell<>() {
+              @Override
+              protected void updateItem(Response.ViewList.ViewInfo info, boolean empty) {
+                super.updateItem(info, empty);
+                setText(
+                    empty || info == null
+                        ? null
+                        : info.title()
+                            + (info.schema() > SCHEMA ? "  (needs a newer program)" : ""));
+              }
+            });
+    list.getSelectionModel().selectedItemProperty().addListener((o, was, now) -> open(now));
+    pane.setFitToWidth(true);
+    Button reload = new Button("Refresh");
+    reload.setOnAction(e -> reloadShown());
+    VBox right = new VBox(6, new HBox(8, status, reload), pane);
+    VBox.setVgrow(pane, Priority.ALWAYS);
+    SplitPane split = new SplitPane(list, right);
+    split.setDividerPositions(0.2);
+    return framed(split);
+  }
+
+  @Override
+  void refresh() {
+    ask(new Request.Commands(), Response.CommandList.class, c -> commands = c.commands());
+    ask(
+        new Request.Views(),
+        Response.ViewList.class,
+        l -> {
+          Response.ViewList.ViewInfo selected = list.getSelectionModel().getSelectedItem();
+          views.setAll(l.views());
+          if (selected != null) {
+            l.views().stream()
+                .filter(v -> v.id().equals(selected.id()))
+                .findFirst()
+                .ifPresent(v -> list.getSelectionModel().select(v));
+          } else if (!l.views().isEmpty()) {
+            list.getSelectionModel().select(0);
+          }
+          if (selected != null) {
+            reloadShown();
+          }
+          clear();
+        });
+  }
+
+  private void open(Response.ViewList.ViewInfo info) {
+    state.clear();
+    shownView = null;
+    shown = null;
+    pane.setContent(null);
+    if (info == null) {
+      return;
+    }
+    if (info.schema() > SCHEMA) {
+      failed(
+          "The view '"
+              + info.id()
+              + "' is written for UI schema "
+              + info.schema()
+              + "; this program understands up to "
+              + SCHEMA
+              + ". Update Praksis Desktop.");
+      return;
+    }
+    shownView = info.id();
+    reloadShown();
+  }
+
+  /** Asks the daemon for the view with the state, and draws it. */
+  void reloadShown() {
+    String id = shownView;
+    if (id == null) {
+      return;
+    }
+    status.setText("Loading...");
+    ask(
+        new Request.ViewResolve(id, new LinkedHashMap<>(state), SCHEMA),
+        Response.ResolvedView.class,
+        view -> {
+          if (!id.equals(shownView)) {
+            return; // another view was opened meanwhile
+          }
+          shown = new ViewRenderer(this, state).render(view);
+          pane.setContent(shown);
+          status.setText("");
+          clear();
+        });
+  }
+
+  // ------------------------------------------------------------------ what the view asks for
+
+  @Override
+  public void select(String param, Object value) {
+    state.put(param, value);
+    reloadShown();
+  }
+
+  @Override
+  public List<Response.CommandList.Command> commands() {
+    return commands;
+  }
+
+  @Override
+  public void act(Response.ViewComponent.Action action) {
+    Response.CommandList.Command command =
+        commands.stream().filter(c -> c.id().equals(action.command())).findFirst().orElse(null);
+    Runnable go = () -> start(action.command(), action.args());
+    // arguments that the view does not give are asked for in a form
+    List<Response.CommandList.Param> missing =
+        command == null
+            ? List.of()
+            : command.params().stream()
+                .filter(p -> p.required() && !action.args().containsKey(p.name()))
+                .toList();
+    if (!missing.isEmpty()) {
+      askFor(command, action.args());
+      return;
+    }
+    if (action.confirm() != null) {
+      confirm(action.label(), action.confirm(), go);
+    } else if (command != null
+        && (command.effect().equals("external") || command.effect().equals("destructive"))) {
+      confirm(action.label(), "This command has the effect '" + command.effect() + "'.", go);
+    } else {
+      go.run();
+    }
+  }
+
+  @Override
+  public void submit(String command, Map<String, Object> args) {
+    start(command, args);
+  }
+
+  /** A form for the arguments that the view did not give. */
+  private void askFor(Response.CommandList.Command command, Map<String, Object> given) {
+    Forms.Form form = Forms.build(command.params(), given);
+    List<String> names = new ArrayList<>();
+    command.params().forEach(p -> names.add(p.name()));
+    javafx.scene.control.Dialog<Map<String, Object>> dialog = new javafx.scene.control.Dialog<>();
+    dialog.setTitle(command.title());
+    dialog.getDialogPane().setContent(form.node());
+    dialog
+        .getDialogPane()
+        .getButtonTypes()
+        .addAll(javafx.scene.control.ButtonType.OK, javafx.scene.control.ButtonType.CANCEL);
+    dialog.setResultConverter(
+        type -> {
+          if (type != javafx.scene.control.ButtonType.OK) {
+            return null;
+          }
+          try {
+            return form.collect().call();
+          } catch (Exception e) {
+            failed(String.valueOf(e.getMessage()));
+            return null;
+          }
+        });
+    dialog.showAndWait().ifPresent(args -> start(command.id(), args));
+  }
+
+  private void start(String command, Map<String, Object> args) {
+    status.setText("Running " + command + "...");
+    Commands.run(
+        link(),
+        command,
+        args,
+        outcome -> {
+          status.setText("");
+          if (Commands.succeeded(outcome)) {
+            said(command + ": done.");
+          } else {
+            failed(command + ": " + String.join("; ", Commands.lines(outcome)));
+          }
+          reloadShown(); // the data has probably changed
+        },
+        why -> {
+          status.setText("");
+          failed(why);
+        });
+  }
+}

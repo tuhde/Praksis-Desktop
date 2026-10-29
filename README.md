@@ -16,9 +16,12 @@ screens of the engine as tabs:
 | Shadow | rules on trial with what they would have done; promote or start the trial again |
 | Grants | the grants and credential bindings; revoke a grant |
 | Log | the run log and the audit log |
+| Commands | the commands of the rules (a rule that only a person starts), each with a form made from its typed parameters; shows what the daemon did |
+| Views | screens that the layers describe and the daemon fills with data: text, tables, lists, details, buttons, forms, rows and columns; a click on a row sets the state of the view, a button starts a command |
 | Proposals | branches that an AI proposes: commits, checks, tier and replay; approve the commit you looked at, or reject |
 
-Commands and views come next.
+A view for a newer UI schema than the program understands is listed as such and not asked for; a
+part of a type it does not know is shown as unknown while the rest of the view works.
 
 ## Build
 
