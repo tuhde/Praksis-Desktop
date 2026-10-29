@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+package it.uhde.praksis.desktop;
+
+import it.uhde.praksis.desktop.link.Link;
+import it.uhde.praksis.desktop.ui.App;
+import it.uhde.praksis.protocol.Request;
+import it.uhde.praksis.protocol.Response;
+import it.uhde.praksis.protocol.Wire;
+import java.io.IOException;
+import java.nio.file.Path;
+import javafx.application.Application;
+
+/**
+ * Starts the window, or with {@code --check} only asks the daemon how it is, prints it and exits
+ * (exit code 0 if it answers and speaks this program's protocol, 3 if nothing answers, 4 if it
+ * speaks another protocol). {@code --home <dir>} says where the Praksis home is.
+ */
+public final class Main {
+  private Main() {}
+
+  public static void main(String[] args) {
+    String home = null;
+    boolean check = false;
+    for (int i = 0; i < args.length; i++) {
+      switch (args[i]) {
+        case "--check" -> check = true;
+        case "--home" -> {
+          if (i + 1 >= args.length) {
+            System.err.println("usage: praksis-desktop [--home <dir>] [--check] [--version]");
+            System.exit(2);
+          }
+          home = args[++i];
+        }
+        case "--version" -> {
+          System.out.println("praksis-desktop 0.1.0-SNAPSHOT, protocol " + Wire.PROTOCOL_VERSION);
+          return;
+        }
+        default -> {
+          System.err.println("usage: praksis-desktop [--home <dir>] [--check] [--version]");
+          System.exit(2);
+        }
+      }
+    }
+    if (check) {
+      System.exit(check(Home.socket(Home.find(home))));
+    }
+    if (home == null) {
+      Application.launch(App.class);
+    } else {
+      Application.launch(App.class, "--home=" + home);
+    }
+  }
+
+  /** Asks the daemon once. */
+  static int check(Path socket) {
+    try {
+      Response r = Link.to(socket).ask(new Request.Status());
+      if (!(r instanceof Response.StatusReport s)) {
+        System.err.println("the daemon answered with something unexpected");
+        return 3;
+      }
+      System.out.printf(
+          "daemon pid %d, ruleset %s (%d rules), protocol %d%n",
+          s.pid(), s.ruleset(), s.rules(), s.protocol());
+      if (s.protocol() != Wire.PROTOCOL_VERSION) {
+        System.err.printf(
+            "this program speaks protocol %d and cannot work with it%n", Wire.PROTOCOL_VERSION);
+        return 4;
+      }
+      return 0;
+    } catch (IOException e) {
+      System.err.println("no daemon answers at " + socket + ": " + e.getMessage());
+      return 3;
+    }
+  }
+}
