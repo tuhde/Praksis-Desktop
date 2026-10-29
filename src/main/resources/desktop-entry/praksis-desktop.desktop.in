@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Praksis
+GenericName=Local rules
+Comment=Shows and controls the Praksis daemon: requests, rules, logs and proposals
+Exec=@EXEC@
+Icon=praksis-desktop
+Terminal=false
+Categories=Utility;
+Keywords=praksis;rules;mail;automation;

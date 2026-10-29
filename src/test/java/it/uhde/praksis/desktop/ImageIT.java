@@ -37,6 +37,21 @@ class ImageIT {
   }
 
   @Test
+  void theImagePutsItselfIntoTheMenuOfTheDesktopAndRemovesItAgain() throws Exception {
+    Path data = Files.createTempDirectory("share");
+    Result done = run("--install-desktop-entry", "--data-home", data.toString());
+    assertThat(done.exit()).as(done.output()).isZero();
+    Path entry = data.resolve("applications/praksis-desktop.desktop");
+    assertThat(Files.readString(entry))
+        .contains("Exec=" + IMAGE.toAbsolutePath() + "/bin/praksis-desktop");
+    assertThat(data.resolve("icons/hicolor/scalable/apps/praksis-desktop.svg")).exists();
+
+    Result removed = run("--uninstall-desktop-entry", "--data-home", data.toString());
+    assertThat(removed.exit()).isZero();
+    assertThat(entry).doesNotExist();
+  }
+
+  @Test
   void theCheckTellsWhetherADaemonAnswersAndSpeaksOurProtocol() throws Exception {
     Path home = Files.createTempDirectory("pd");
     Result none = run("--check", "--home", home.toString());

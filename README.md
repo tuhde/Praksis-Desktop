@@ -59,6 +59,17 @@ From the sources, without building the image:
 `--check` exits with 0 if a daemon answers and speaks this program's protocol, 3 if none answers and
 4 if it speaks another protocol.
 
+## Menu entry (Linux)
+
+```
+target/praksis-desktop/bin/praksis-desktop --install-desktop-entry     # into ~/.local/share
+target/praksis-desktop/bin/praksis-desktop --uninstall-desktop-entry
+```
+
+writes a `.desktop` file and an icon into `$XDG_DATA_HOME` (else `~/.local/share`), so that Praksis
+shows up in the menu of the desktop; the entry starts the image it was installed from. Nothing
+outside that directory is touched. `--data-home <dir>` chooses another directory.
+
 ## Versions
 
 Below 1.0.0 until the first release of Praksis: a minor step may break anything.
