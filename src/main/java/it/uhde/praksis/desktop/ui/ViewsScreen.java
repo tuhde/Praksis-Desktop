@@ -198,6 +198,53 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
     }
   }
 
+  /**
+   * Saves a file the view offers: the daemon fetches it into its private directory, the person
+   * chooses where it goes, and the file is copied there. The file is never opened or run, and what
+   * is left in the private directory is removed whatever the person decides.
+   */
+  @Override
+  public void download(Response.ViewComponent.Download download) {
+    String view = shownView;
+    if (view == null) {
+      return;
+    }
+    status.setText("Fetching " + download.filename() + "...");
+    ask(
+        new Request.Fetch(view, download.capability(), download.args(), download.filename()),
+        Response.Fetched.class,
+        fetched -> {
+          status.setText("");
+          java.nio.file.Path temporary = java.nio.file.Path.of(fetched.path());
+          java.util.Optional<java.nio.file.Path> target =
+              Prompts.current().saveAs("Save " + fetched.name(), fetched.name());
+          if (target.isEmpty()) {
+            discard(temporary);
+            return;
+          }
+          Work.run(
+              () -> {
+                try {
+                  java.nio.file.Files.copy(
+                      temporary, target.get(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } finally {
+                  discard(temporary);
+                }
+                return target.get();
+              },
+              saved -> said("Saved " + fetched.size() + " bytes to " + saved + "."),
+              why -> failed("Could not save the file: " + why));
+        });
+  }
+
+  private static void discard(java.nio.file.Path file) {
+    try {
+      java.nio.file.Files.deleteIfExists(file);
+    } catch (java.io.IOException e) {
+      // the daemon removes what is left after an hour
+    }
+  }
+
   @Override
   public void submit(String command, Map<String, Object> args) {
     start(command, args);

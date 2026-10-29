@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import javafx.application.Platform;
 import org.junit.jupiter.api.AfterEach;
@@ -35,14 +36,22 @@ class ScreensIT {
   private Link link;
   private final List<String> asked = new ArrayList<>();
   private final List<Object> answers = new ArrayList<>();
+  private volatile boolean confirmAnswer = true;
+  private volatile Optional<java.nio.file.Path> saveTarget = Optional.empty();
 
   /** Answers the prompts as the test says. */
   private final Prompts prompts =
       new Prompts() {
         @Override
         public boolean confirm(String header, String text) {
-          asked.add("confirm: " + header);
-          return true;
+          asked.add("confirm: " + header + " / " + text.replace('\n', ' '));
+          return confirmAnswer;
+        }
+
+        @Override
+        public Optional<java.nio.file.Path> saveAs(String header, String suggestedName) {
+          asked.add("saveAs: " + header + " / " + suggestedName);
+          return saveTarget;
         }
 
         @Override
@@ -966,6 +975,196 @@ class ScreensIT {
         () -> "invoice".equals(last(Request.ViewResolve.class).params().get("query")));
   }
 
+  private static Response.ViewComponent richPart(Response.ViewComponent.Rich rich) {
+    return new Response.ViewComponent(
+        "richtext",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        rich);
+  }
+
+  @Test
+  void richTextIsOnlyDrawnAsTextLinksAskFirstImagesWaitAndAFileIsSavedWhereThePersonSays()
+      throws Exception {
+    var info = new Response.ViewList.ViewInfo("mail.reader", "Mail", null, 1, "mine", List.of());
+    var blocks =
+        List.of(
+            new Response.ViewComponent.Block(
+                "paragraph",
+                0,
+                false,
+                List.of(
+                    new Response.ViewComponent.Run(
+                        "<script>alert(1)</script> <b>not bold</b> ",
+                        false,
+                        false,
+                        false,
+                        false,
+                        null,
+                        null),
+                    new Response.ViewComponent.Run(
+                        "click me", false, false, false, false, "https://ok.example/path", null),
+                    new Response.ViewComponent.Run(
+                        "javascript link",
+                        false,
+                        false,
+                        false,
+                        false,
+                        "javascript:alert(1)",
+                        null)),
+                List.of()));
+    var save =
+        new Response.ViewComponent.Action(
+            "Save",
+            "",
+            Map.of(),
+            null,
+            new Response.ViewComponent.Download(
+                "mail.attachment", Map.of("message", "m1", "name", "report.pdf"), "report.pdf"));
+    var table =
+        new Response.ViewComponent(
+            "table",
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(new Response.ViewComponent.Column("Name", "text")),
+            List.of(new Response.ViewComponent.Row(List.of("report.pdf"), null, List.of(save))),
+            null,
+            null,
+            null,
+            null,
+            null);
+    java.nio.file.Path temporary = Files.createTempFile("praksis-fetch", ".part");
+    Files.write(temporary, new byte[] {1, 2, 3, 4});
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Views v -> new Response.ViewList(List.of(info));
+              case Request.Commands c -> new Response.CommandList(List.of());
+              case Request.ViewResolve v ->
+                  new Response.ResolvedView(
+                      "mail.reader",
+                      "Mail",
+                      1,
+                      List.of(),
+                      List.of(
+                          richPart(new Response.ViewComponent.Rich(blocks, 2, "images")), table),
+                      List.of());
+              case Request.Fetch f ->
+                  new Response.Fetched(temporary.toString(), "report.pdf", "application/pdf", 4);
+              default -> null;
+            });
+    List<String> opened = new CopyOnWriteArrayList<>();
+    Links.use(opened::add);
+    try {
+      ViewsScreen screen = onFx(() -> new ViewsScreen(link));
+      javafx.scene.layout.BorderPane root = new javafx.scene.layout.BorderPane();
+      onFx(
+          () -> {
+            root.setCenter(screen.content());
+            javafx.stage.Stage stage = new javafx.stage.Stage();
+            stage.setScene(new javafx.scene.Scene(root, 900, 600));
+            stage.show();
+            screen.refresh();
+            return null;
+          });
+      await("the view", () -> screen.shown != null);
+
+      // text is text: markup in a mail is shown as the characters it is
+      assertThat(onFx(() -> texts(screen.shown))).contains("2 remote images are not loaded.");
+      assertThat(onFx(() -> texts(screen.shown)))
+          .anyMatch(t -> t.contains("<script>alert(1)</script> <b>not bold</b>"));
+      // a link whose address is not allowed is not a link at all
+      assertThat(onFx(() -> screen.shown.lookupAll(".hyperlink").size())).isEqualTo(1);
+      // its text is still there, as plain text
+      assertThat(onFx(() -> texts(screen.shown))).contains("click me", "javascript link");
+
+      // a link asks first, with the whole address; no is no
+      confirmAnswer = false;
+      onFx(
+          () -> {
+            ((javafx.scene.control.Hyperlink) screen.shown.lookup(".hyperlink")).fire();
+            return null;
+          });
+      assertThat(asked)
+          .anyMatch(
+              a ->
+                  a.startsWith("confirm: Open this link?")
+                      && a.contains("https://ok.example/path"));
+      assertThat(opened).isEmpty();
+      confirmAnswer = true;
+      onFx(
+          () -> {
+            ((javafx.scene.control.Hyperlink) screen.shown.lookup(".hyperlink")).fire();
+            return null;
+          });
+      assertThat(opened).containsExactly("https://ok.example/path");
+
+      // images wait for the person, who allows them with the state of the view
+      onFx(
+          () -> {
+            screen.shown.lookupAll(".button").stream()
+                .map(n -> (javafx.scene.control.Button) n)
+                .filter(b -> "Load images for this message".equals(b.getText()))
+                .findFirst()
+                .orElseThrow()
+                .fire();
+            return null;
+          });
+      await(
+          "the view asked for again with the images allowed",
+          () -> Boolean.TRUE.equals(last(Request.ViewResolve.class).params().get("images")));
+
+      // the person cancels the dialog: nothing is saved and the fetched file is gone
+      saveTarget = Optional.empty();
+      pressSave(screen);
+      awaitRequest(daemon, Request.Fetch.class);
+      assertThat(last(Request.Fetch.class).capability()).isEqualTo("mail.attachment");
+      assertThat(last(Request.Fetch.class).args()).containsEntry("name", "report.pdf");
+      assertThat(last(Request.Fetch.class).view()).isEqualTo("mail.reader");
+      await("the fetched file to be removed", () -> !Files.exists(temporary));
+      assertThat(asked).anyMatch(a -> a.equals("saveAs: Save report.pdf / report.pdf"));
+
+      // and now the person chooses a place: the file is copied there and the fetched one is gone
+      Files.write(temporary, new byte[] {1, 2, 3, 4});
+      java.nio.file.Path target = Files.createTempDirectory("praksis-saved").resolve("chosen.pdf");
+      saveTarget = Optional.of(target);
+      pressSave(screen);
+      await("the file to be saved", () -> Files.exists(target) && !Files.exists(temporary));
+      assertThat(Files.readAllBytes(target)).containsExactly(1, 2, 3, 4);
+      await("the message", () -> screen.message().startsWith("Saved 4 bytes to "));
+    } finally {
+      Links.use(null);
+    }
+  }
+
+  private void pressSave(ViewsScreen screen) throws Exception {
+    onFx(
+        () -> {
+          screen.shown.lookupAll(".button").stream()
+              .map(n -> (javafx.scene.control.Button) n)
+              .filter(b -> "Save".equals(b.getText()))
+              .findFirst()
+              .orElseThrow()
+              .fire();
+          return null;
+        });
+  }
+
   @Test
   void aDaemonThatRefusesAViewForItsSchemaIsReported() throws Exception {
     var info = new Response.ViewList.ViewInfo("mail.inbox", "Mail", null, 1, "mine", List.of());
@@ -1000,6 +1199,10 @@ class ScreensIT {
   private static void collect(javafx.scene.Node node, List<String> out) {
     if (node instanceof javafx.scene.control.Labeled l && l.getText() != null) {
       out.add(l.getText());
+    }
+    if (node instanceof javafx.scene.text.Text t
+        && t.getParent() instanceof javafx.scene.text.TextFlow) {
+      out.add(t.getText()); // rich text; the text inside a label is the label's own
     }
     if (node instanceof javafx.scene.control.TableView<?> t) {
       for (Object row : t.getItems()) {

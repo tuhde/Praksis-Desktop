@@ -24,6 +24,14 @@ interface Prompts {
   /** The index of the chosen option, or -1 if the person cancelled. */
   int choose(String header, String text, List<String> options);
 
+  /**
+   * Asks where to save a file; empty if the person cancelled. The person chooses the place and the
+   * name, so nothing a mail suggests is written anywhere without them.
+   */
+  default Optional<java.nio.file.Path> saveAs(String header, String suggestedName) {
+    return Optional.empty();
+  }
+
   /** The prompts in use. */
   static Prompts current() {
     return Holder.current;
@@ -66,6 +74,15 @@ interface Prompts {
             alert.setHeaderText(header);
             alert.getDialogPane().setContent(area);
             alert.show();
+          }
+
+          @Override
+          public Optional<java.nio.file.Path> saveAs(String header, String suggestedName) {
+            javafx.stage.FileChooser chooser = new javafx.stage.FileChooser();
+            chooser.setTitle(header);
+            chooser.setInitialFileName(suggestedName);
+            java.io.File file = chooser.showSaveDialog(null);
+            return Optional.ofNullable(file).map(java.io.File::toPath);
           }
 
           @Override

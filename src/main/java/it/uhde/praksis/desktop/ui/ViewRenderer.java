@@ -43,6 +43,9 @@ final class ViewRenderer {
     /** The person pressed a button of a row or of the view. */
     void act(ViewComponent.Action action);
 
+    /** The person asked to save a file that the view offers. */
+    void download(ViewComponent.Download download);
+
     /** The person filled in a form and pressed its button. */
     void submit(String command, Map<String, Object> args);
 
@@ -104,6 +107,7 @@ final class ViewRenderer {
       case "button" -> button(c);
       case "form" -> form(c);
       case "input" -> input(c);
+      case "richtext" -> richtext(c);
       case "row" -> container(c, new HBox(12));
       case "column" -> container(c, new VBox(10));
       default -> {
@@ -274,7 +278,9 @@ final class ViewRenderer {
           if (sets != null) {
             host.select(sets.param(), sets.value(), sets.clear(), sets.then());
           }
-          if (action != null) {
+          if (action != null && action.download() != null) {
+            host.download(action.download());
+          } else if (action != null) {
             host.act(action);
           }
         });
@@ -331,8 +337,153 @@ final class ViewRenderer {
 
   private Button actionButton(ViewComponent.Action a) {
     Button b = new Button(a.label());
-    b.setOnAction(e -> host.act(a));
+    b.setMnemonicParsing(false);
+    b.setOnAction(
+        e -> {
+          if (a.download() != null) {
+            host.download(a.download());
+          } else {
+            host.act(a);
+          }
+        });
     return b;
+  }
+
+  // ------------------------------------------------------------------------------ rich text
+
+  /**
+   * Rich text that the daemon made safe. It is drawn with text nodes only: there is no engine in
+   * this program that could run or load anything from a mail, and nothing in the description is
+   * given to a node as markup, a style or a mnemonic. A link asks the person before it is opened.
+   */
+  private Node richtext(ViewComponent c) {
+    ViewComponent.Rich rich = c.rich();
+    VBox box = new VBox(8);
+    if (rich.blocked() > 0) {
+      Label note =
+          new Label(
+              rich.blocked() == 1
+                  ? "1 remote image is not loaded."
+                  : rich.blocked() + " remote images are not loaded.");
+      note.setStyle("-fx-text-fill: #8a6d00;");
+      HBox banner = new HBox(8, note);
+      banner.setAlignment(Pos.CENTER_LEFT);
+      if (rich.imagesParam() != null) {
+        Button load = new Button("Load images for this message");
+        load.setMnemonicParsing(false);
+        load.setOnAction(e -> host.select(rich.imagesParam(), true, List.of(), null));
+        banner.getChildren().add(load);
+      }
+      box.getChildren().add(banner);
+    }
+    blocks(rich.blocks(), box, 0);
+    return box;
+  }
+
+  private void blocks(List<Response.ViewComponent.Block> blocks, VBox into, int depth) {
+    for (Response.ViewComponent.Block b : blocks) {
+      switch (b.kind()) {
+        case "rule" -> into.getChildren().add(new javafx.scene.control.Separator());
+        case "quote" -> {
+          VBox inner = new VBox(6);
+          blocks(b.children(), inner, depth + 1);
+          if (!b.runs().isEmpty()) {
+            inner.getChildren().add(0, flow(b, depth));
+          }
+          inner.setPadding(new Insets(0, 0, 0, 10));
+          inner.setStyle("-fx-border-color: #b0b0b0; -fx-border-width: 0 0 0 3;");
+          into.getChildren().add(inner);
+        }
+        case "list" -> {
+          VBox list = new VBox(3);
+          list.setPadding(new Insets(0, 0, 0, 12));
+          int n = 0;
+          for (Response.ViewComponent.Block item : b.children()) {
+            n++;
+            Label marker = new Label(b.ordered() ? n + "." : "\u2022");
+            marker.setMinWidth(22);
+            marker.setAlignment(Pos.TOP_RIGHT);
+            VBox content = new VBox(4);
+            if (!item.runs().isEmpty()) {
+              content.getChildren().add(flow(item, depth));
+            }
+            blocks(item.children(), content, depth + 1);
+            HBox row = new HBox(6, marker, content);
+            HBox.setHgrow(content, Priority.ALWAYS);
+            row.setAlignment(Pos.TOP_LEFT);
+            list.getChildren().add(row);
+          }
+          into.getChildren().add(list);
+        }
+        default -> {
+          if (!b.runs().isEmpty()) {
+            into.getChildren().add(flow(b, depth));
+          }
+          blocks(b.children(), into, depth + 1);
+        }
+      }
+    }
+  }
+
+  /** The text of one block as a flow of text nodes, links and images. */
+  private Node flow(Response.ViewComponent.Block block, int depth) {
+    javafx.scene.text.TextFlow flow = new javafx.scene.text.TextFlow();
+    flow.setMaxWidth(Double.MAX_VALUE);
+    boolean pre = block.kind().equals("pre");
+    double size =
+        block.kind().equals("heading")
+            ? switch (block.level()) {
+              case 1 -> 22;
+              case 2 -> 19;
+              case 3 -> 17;
+              default -> 15;
+            }
+            : 13;
+    for (Response.ViewComponent.Run run : block.runs()) {
+      javafx.scene.text.FontWeight weight =
+          run.bold() || block.kind().equals("heading")
+              ? javafx.scene.text.FontWeight.BOLD
+              : javafx.scene.text.FontWeight.NORMAL;
+      javafx.scene.text.FontPosture posture =
+          run.italic()
+              ? javafx.scene.text.FontPosture.ITALIC
+              : javafx.scene.text.FontPosture.REGULAR;
+      String family = pre || run.code() ? "Monospaced" : null;
+      javafx.scene.text.Font font = javafx.scene.text.Font.font(family, weight, posture, size);
+      if (run.image() != null) {
+        flow.getChildren().add(image(run));
+        continue;
+      }
+      if (run.link() != null && Links.allowed(run.link())) {
+        javafx.scene.control.Hyperlink link = new javafx.scene.control.Hyperlink(run.text());
+        link.setMnemonicParsing(false);
+        link.setFont(font);
+        link.setPadding(Insets.EMPTY);
+        link.setOnAction(e -> Links.open(run.link()));
+        flow.getChildren().add(link);
+        continue;
+      }
+      javafx.scene.text.Text text = new javafx.scene.text.Text(run.text());
+      text.setFont(font);
+      if (run.muted()) {
+        text.setFill(javafx.scene.paint.Color.GRAY);
+      }
+      flow.getChildren().add(text);
+    }
+    return flow;
+  }
+
+  /** A picture that the person allowed to be loaded: https only, loaded in the background. */
+  private Node image(Response.ViewComponent.Run run) {
+    if (!run.image().toLowerCase(java.util.Locale.ROOT).startsWith("https://")) {
+      return new javafx.scene.text.Text("[image]");
+    }
+    javafx.scene.image.Image image =
+        new javafx.scene.image.Image(run.image(), 480, 0, true, true, true);
+    javafx.scene.image.ImageView view = new javafx.scene.image.ImageView(image);
+    view.setPreserveRatio(true);
+    view.setFitWidth(480);
+    return view;
   }
 
   /** The buttons of a row. */

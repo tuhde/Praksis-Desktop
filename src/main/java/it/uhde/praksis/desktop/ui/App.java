@@ -12,6 +12,7 @@ public final class App extends Application {
 
   @Override
   public void start(Stage stage) {
+    Links.host(getHostServices());
     window =
         new MainWindow(
             Home.socket(Home.find(getParameters().getNamed().get("home"))),
