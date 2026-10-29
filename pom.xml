@@ -165,6 +165,18 @@
               <goal>jlink</goal>
             </goals>
           </execution>
+          <!-- ./mvnw javafx:run@debug waits for a debugger on localhost:8000 before it starts -->
+          <execution>
+            <id>debug</id>
+            <goals>
+              <goal>run</goal>
+            </goals>
+            <configuration>
+              <options combine.children="append">
+                <option>-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:8000</option>
+              </options>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
 

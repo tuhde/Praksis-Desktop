@@ -33,6 +33,13 @@ The home directory is `--home`, else `$PRAKSIS_HOME`, else `~/.praksis`; the dae
 `<home>/praksis.sock`. The window connects by itself, and again when the daemon is restarted. A
 daemon that speaks another protocol version is reported and not used.
 
+From the sources, without building the image:
+
+```
+./mvnw javafx:run [-Djavafx.args="--home <dir>"]
+./mvnw javafx:run@debug     # waits for a debugger on localhost:8000
+```
+
 `--check` exits with 0 if a daemon answers and speaks this program's protocol, 3 if none answers and
 4 if it speaks another protocol.
 
