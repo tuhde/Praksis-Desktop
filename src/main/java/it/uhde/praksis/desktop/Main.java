@@ -8,6 +8,8 @@ import it.uhde.praksis.protocol.Response;
 import it.uhde.praksis.protocol.Wire;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import javafx.application.Application;
 
 /**
@@ -20,23 +22,27 @@ public final class Main {
 
   public static void main(String[] args) {
     String home = null;
+    String tab = null;
     boolean check = false;
     for (int i = 0; i < args.length; i++) {
       switch (args[i]) {
         case "--check" -> check = true;
         case "--home" -> {
           if (i + 1 >= args.length) {
-            System.err.println("usage: praksis-desktop [--home <dir>] [--check] [--version]");
+            System.err.println(
+                "usage: praksis-desktop [--home <dir>] [--tab <n>] [--check] [--version]");
             System.exit(2);
           }
           home = args[++i];
         }
+        case "--tab" -> tab = i + 1 < args.length ? args[++i] : "0"; // which tab opens first
         case "--version" -> {
           System.out.println("praksis-desktop 0.1.0-SNAPSHOT, protocol " + Wire.PROTOCOL_VERSION);
           return;
         }
         default -> {
-          System.err.println("usage: praksis-desktop [--home <dir>] [--check] [--version]");
+          System.err.println(
+              "usage: praksis-desktop [--home <dir>] [--tab <n>] [--check] [--version]");
           System.exit(2);
         }
       }
@@ -44,11 +50,14 @@ public final class Main {
     if (check) {
       System.exit(check(Home.socket(Home.find(home))));
     }
-    if (home == null) {
-      Application.launch(App.class);
-    } else {
-      Application.launch(App.class, "--home=" + home);
+    List<String> named = new ArrayList<>();
+    if (home != null) {
+      named.add("--home=" + home);
     }
+    if (tab != null) {
+      named.add("--tab=" + tab);
+    }
+    Application.launch(App.class, named.toArray(String[]::new));
   }
 
   /** Asks the daemon once. */

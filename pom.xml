@@ -187,6 +187,8 @@
         <version>${maven-failsafe-plugin.version}</version>
         <configuration>
           <useModulePath>false</useModulePath>
+          <!-- JavaFX tests get a display of their own, not the person's -->
+          <jvm>${project.basedir}/src/test/xvfb/bin/java</jvm>
           <systemPropertyVariables>
             <praksis.desktop.image>${project.build.directory}/praksis-desktop</praksis.desktop.image>
           </systemPropertyVariables>

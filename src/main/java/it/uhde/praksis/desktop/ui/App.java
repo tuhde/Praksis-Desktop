@@ -33,6 +33,8 @@ import javafx.stage.Stage;
 public final class App extends Application {
   private Link link;
   private final Overview model = new Overview();
+  private List<Screen> screens = List.of();
+  private boolean proposalsLoaded;
 
   @Override
   public void start(Stage stage) {
@@ -41,14 +43,24 @@ public final class App extends Application {
     link = Link.to(socket);
 
     stage.setTitle("Praksis");
-    stage.setScene(new Scene(root(socket), 900, 560));
+    stage.setScene(new Scene(root(socket, getParameters().getNamed().get("tab")), 1100, 680));
     stage.show();
 
     link.addListener(
         new Link.Listener() {
           @Override
           public void state(Link.State state, String detail) {
-            Platform.runLater(() -> model.connection(state, detail));
+            Platform.runLater(
+                () -> {
+                  model.connection(state, detail);
+                  if (state == Link.State.CONNECTED) {
+                    // proposals fetch from git, so they are asked for when the tab is opened
+                    proposalsLoaded = false;
+                    screens.stream()
+                        .filter(s -> !(s instanceof ProposalsScreen))
+                        .forEach(Screen::refresh);
+                  }
+                });
           }
 
           @Override
@@ -58,6 +70,11 @@ public final class App extends Application {
 
           @Override
           public void changed(List<String> topics) {
+            Platform.runLater(
+                () ->
+                    screens.stream()
+                        .filter(s -> s.topics().stream().anyMatch(topics::contains))
+                        .forEach(Screen::refresh));
             // the numbers on the overview follow events and the log
             try {
               if (link.ask(new Request.Status()) instanceof Response.StatusReport s) {
@@ -81,7 +98,7 @@ public final class App extends Application {
     }
   }
 
-  private BorderPane root(Path socket) {
+  private BorderPane root(Path socket, String first) {
     Circle light = new Circle(7, Color.GRAY);
     Label stateText = new Label();
     Label summary = new Label();
@@ -108,9 +125,38 @@ public final class App extends Application {
     banner.visibleProperty().bind(model.bannerVisible);
     banner.managedProperty().bind(model.bannerVisible);
 
+    screens =
+        List.of(
+            new RequestsScreen(link),
+            new RulesetScreen(link),
+            new ShadowScreen(link),
+            new GrantsScreen(link),
+            new LogScreen(link),
+            new ProposalsScreen(link));
     TabPane tabs = new TabPane(new Tab("Overview", overview()));
     tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+    for (Screen screen : screens) {
+      Tab tab = new Tab(screen.title(), screen.content());
+      if (screen instanceof RequestsScreen) {
+        model.requestsWaiting.addListener(
+            (o, was, now) ->
+                tab.setText(now.equals("0") ? screen.title() : screen.title() + " (" + now + ")"));
+      }
+      if (screen instanceof ProposalsScreen) {
+        tab.setOnSelectionChanged(
+            e -> {
+              if (tab.isSelected() && !proposalsLoaded && link.state() == Link.State.CONNECTED) {
+                proposalsLoaded = true;
+                screen.refresh();
+              }
+            });
+      }
+      tabs.getTabs().add(tab);
+    }
 
+    if (first != null) {
+      tabs.getSelectionModel().select(Integer.parseInt(first));
+    }
     BorderPane root = new BorderPane();
     root.setTop(new VBox(bar, banner));
     root.setCenter(tabs);

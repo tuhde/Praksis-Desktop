@@ -33,6 +33,8 @@ public final class FakeDaemon implements AutoCloseable {
   private volatile List<Response.ApprovalList.Item> approvals = List.of();
   private volatile boolean stopped;
   private final List<String> requests = new java.util.concurrent.CopyOnWriteArrayList<>();
+  private final List<Request> received = new java.util.concurrent.CopyOnWriteArrayList<>();
+  private volatile java.util.function.Function<Request, Response> handler = r -> null;
 
   public FakeDaemon(Path socket, int protocol) {
     this.socket = socket;
@@ -99,6 +101,16 @@ public final class FakeDaemon implements AutoCloseable {
     }
   }
 
+  /** Answers requests itself where the function gives an answer (null means: use the default). */
+  public void handler(java.util.function.Function<Request, Response> handler) {
+    this.handler = handler;
+  }
+
+  /** The requests that came in, in order. */
+  public List<Request> received() {
+    return received;
+  }
+
   /** The kinds of request that came in, in order. */
   public List<String> requests() {
     return requests;
@@ -106,6 +118,11 @@ public final class FakeDaemon implements AutoCloseable {
 
   private Response answer(Request request) throws InterruptedException {
     requests.add(request.getClass().getSimpleName());
+    received.add(request);
+    Response custom = handler.apply(request);
+    if (custom != null) {
+      return custom;
+    }
     return switch (request) {
       case Request.Status s ->
           new Response.StatusReport(

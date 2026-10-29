@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+package it.uhde.praksis.desktop.ui;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import javafx.scene.control.Alert;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextInputDialog;
+
+/**
+ * What the screens ask the person: to confirm, to choose, to type a line, and to read some text.
+ * The dialogs are the usual ones; tests put their own in {@link #use}.
+ */
+interface Prompts {
+  boolean confirm(String header, String text);
+
+  Optional<String> input(String header, String label);
+
+  void show(String header, List<String> lines);
+
+  /** The index of the chosen option, or -1 if the person cancelled. */
+  int choose(String header, String text, List<String> options);
+
+  /** The prompts in use. */
+  static Prompts current() {
+    return Holder.current;
+  }
+
+  /** Replaces the prompts, for tests. */
+  static void use(Prompts prompts) {
+    Holder.current = prompts == null ? Holder.DIALOGS : prompts;
+  }
+
+  /** Holds the prompts in use. */
+  final class Holder {
+    private Holder() {}
+
+    static final Prompts DIALOGS =
+        new Prompts() {
+          @Override
+          public boolean confirm(String header, String text) {
+            Alert alert =
+                new Alert(Alert.AlertType.CONFIRMATION, text, ButtonType.YES, ButtonType.NO);
+            alert.setHeaderText(header);
+            return alert.showAndWait().filter(b -> b == ButtonType.YES).isPresent();
+          }
+
+          @Override
+          public Optional<String> input(String header, String label) {
+            TextInputDialog dialog = new TextInputDialog();
+            dialog.setHeaderText(header);
+            dialog.setContentText(label);
+            return dialog.showAndWait();
+          }
+
+          @Override
+          public void show(String header, List<String> lines) {
+            TextArea area = new TextArea(String.join("\n", lines));
+            area.setEditable(false);
+            area.setStyle("-fx-font-family: monospace;");
+            area.setPrefSize(720, 360);
+            Alert alert = new Alert(Alert.AlertType.INFORMATION);
+            alert.setHeaderText(header);
+            alert.getDialogPane().setContent(area);
+            alert.show();
+          }
+
+          @Override
+          public int choose(String header, String text, List<String> options) {
+            List<ButtonType> buttons = new ArrayList<>();
+            for (String option : options) {
+              buttons.add(new ButtonType(option, ButtonBar.ButtonData.OTHER));
+            }
+            buttons.add(ButtonType.CANCEL);
+            Alert alert =
+                new Alert(Alert.AlertType.CONFIRMATION, text, buttons.toArray(ButtonType[]::new));
+            alert.setHeaderText(header);
+            return alert
+                .showAndWait()
+                .map(buttons::indexOf)
+                .filter(i -> i < options.size())
+                .orElse(-1);
+          }
+        };
+
+    static volatile Prompts current = DIALOGS;
+  }
+}

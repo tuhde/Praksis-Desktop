@@ -4,9 +4,21 @@ The JavaFX frontend of [Praksis](https://github.com/tuhde/Praksis). It is a clie
 local API and shows what the daemon describes; it holds no rules and no credentials and does
 nothing the daemon does not offer.
 
-Status: early. The window shows the state of the connection to the daemon, the overview of the
-daemon, and a banner (and, on Linux, a desktop notification through `notify-send`) when a request
-for a permission waits. The screens of the engine, commands and views come next.
+Status: early. The window shows the state of the connection to the daemon, a banner (and, on Linux,
+a desktop notification through `notify-send`) when a request for a permission waits, and the
+screens of the engine as tabs:
+
+| Tab | What it does |
+|---|---|
+| Overview | the daemon: process, start, ruleset, modules, events and requests waiting |
+| Requests | allow once, allow always (replay or discard what the rule missed) or deny a request; replay or discard missed events |
+| Ruleset | every rule with its layer, owner, who wrote it and why; the layers, checked for newer commits and moved; the checks on the ruleset |
+| Shadow | rules on trial with what they would have done; promote or start the trial again |
+| Grants | the grants and credential bindings; revoke a grant |
+| Log | the run log and the audit log |
+| Proposals | branches that an AI proposes: commits, checks, tier and replay; approve the commit you looked at, or reject |
+
+Commands and views come next.
 
 ## Build
 
@@ -18,8 +30,10 @@ cd ../Praksis-Desktop && ./mvnw verify
 ```
 
 `verify` builds the runtime image (Java, JavaFX and the program, about 70 MB) in
-`target/praksis-desktop` and runs the tests, among them a start of the image against a fake daemon.
-Java 25 is needed to build.
+`target/praksis-desktop` and runs the tests, among them a start of the image against a fake daemon
+and the screens with real JavaFX controls. The tests that open windows run on a virtual display
+(`xvfb-run`, if it is installed), never on yours; without it they are skipped. Java 25 is needed to
+build.
 
 ## Run
 
@@ -39,6 +53,8 @@ From the sources, without building the image:
 ./mvnw javafx:run [-Djavafx.args="--home <dir>"]
 ./mvnw javafx:run@debug     # waits for a debugger on localhost:8000
 ```
+
+`--tab <n>` opens the n-th tab first (0 is the overview), e.g. for screenshots.
 
 `--check` exits with 0 if a daemon answers and speaks this program's protocol, 3 if none answers and
 4 if it speaks another protocol.

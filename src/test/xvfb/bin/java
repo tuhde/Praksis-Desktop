@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs java on a virtual display if there is xvfb-run, so that tests that open JavaFX windows
+# never show them on the screen of the person who runs the build.
+if command -v xvfb-run >/dev/null 2>&1; then
+  exec xvfb-run -a java "$@"
+fi
+exec java "$@"
