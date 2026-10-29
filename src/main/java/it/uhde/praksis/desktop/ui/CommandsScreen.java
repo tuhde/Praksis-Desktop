@@ -122,7 +122,7 @@ final class CommandsScreen extends Screen {
     }
     title.setText(command.title());
     description.setText(command.description() == null ? "" : command.description());
-    current = Forms.build(command.params(), Map.of());
+    current = Forms.build(command.params(), Map.of(), env(null, null));
     form.getChildren().add(current.node());
     run.setDisable(command.disabled() != null);
     if (command.disabled() != null) {

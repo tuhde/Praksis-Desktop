@@ -24,6 +24,11 @@ interface Prompts {
   /** The index of the chosen option, or -1 if the person cancelled. */
   int choose(String header, String text, List<String> options);
 
+  /** Asks which files to attach; empty if the person cancelled. */
+  default List<java.nio.file.Path> chooseFiles(String header) {
+    return List.of();
+  }
+
   /**
    * Asks where to save a file; empty if the person cancelled. The person chooses the place and the
    * name, so nothing a mail suggests is written anywhere without them.
@@ -74,6 +79,14 @@ interface Prompts {
             alert.setHeaderText(header);
             alert.getDialogPane().setContent(area);
             alert.show();
+          }
+
+          @Override
+          public List<java.nio.file.Path> chooseFiles(String header) {
+            javafx.stage.FileChooser chooser = new javafx.stage.FileChooser();
+            chooser.setTitle(header);
+            List<java.io.File> files = chooser.showOpenMultipleDialog(null);
+            return files == null ? List.of() : files.stream().map(java.io.File::toPath).toList();
           }
 
           @Override

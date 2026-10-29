@@ -73,6 +73,42 @@ abstract class Screen {
         this::failed);
   }
 
+  /**
+   * What the widgets of a form need: a place for a file that is attached, and suggestions from the
+   * lookup of a view (if there is one). Both talk to the daemon and are called in the background.
+   */
+  final Forms.Env env(String view, Response.ViewComponent.Lookup lookup) {
+    return new Forms.Env() {
+      @Override
+      public String upload(java.nio.file.Path file) throws Exception {
+        Response answer = link.ask(new Request.Upload());
+        if (!(answer instanceof Response.Uploaded ticket)) {
+          throw new IllegalStateException(
+              answer instanceof Response.Error e ? e.message() : "the daemon gave no place");
+        }
+        java.nio.file.Files.copy(
+            file,
+            java.nio.file.Path.of(ticket.path()),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        return ticket.token();
+      }
+
+      @Override
+      public List<java.util.Map<String, Object>> suggest(String typed) throws Exception {
+        Response answer =
+            link.ask(
+                new Request.Lookup(
+                    view, lookup.capability(), java.util.Map.of(lookup.arg(), typed)));
+        return answer instanceof Response.Suggestions s ? s.items() : List.of();
+      }
+
+      @Override
+      public boolean canSuggest() {
+        return lookup != null && view != null;
+      }
+    };
+  }
+
   final void failed(String text) {
     message.setStyle("-fx-text-fill: #b03a2e;");
     message.setText(text);

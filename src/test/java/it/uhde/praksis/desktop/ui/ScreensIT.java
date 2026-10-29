@@ -37,6 +37,7 @@ class ScreensIT {
   private final List<String> asked = new ArrayList<>();
   private final List<Object> answers = new ArrayList<>();
   private volatile boolean confirmAnswer = true;
+  private volatile List<java.nio.file.Path> files = List.of();
   private volatile Optional<java.nio.file.Path> saveTarget = Optional.empty();
 
   /** Answers the prompts as the test says. */
@@ -46,6 +47,12 @@ class ScreensIT {
         public boolean confirm(String header, String text) {
           asked.add("confirm: " + header + " / " + text.replace('\n', ' '));
           return confirmAnswer;
+        }
+
+        @Override
+        public List<java.nio.file.Path> chooseFiles(String header) {
+          asked.add("chooseFiles: " + header);
+          return files;
         }
 
         @Override
@@ -1158,6 +1165,236 @@ class ScreensIT {
           screen.shown.lookupAll(".button").stream()
               .map(n -> (javafx.scene.control.Button) n)
               .filter(b -> "Save".equals(b.getText()))
+              .findFirst()
+              .orElseThrow()
+              .fire();
+          return null;
+        });
+  }
+
+  @Test
+  void aReplyOpensTheWritingViewAndTheFormTakesRecipientsTextFilesAndSeveralButtons()
+      throws Exception {
+    var reader = new Response.ViewList.ViewInfo("mail.reader", "Mail", null, 1, "mine", List.of());
+    var compose =
+        new Response.ViewList.ViewInfo("mail.compose", "Write", null, 1, "mine", List.of());
+    var reply =
+        new Response.ViewComponent.Action(
+            "Reply",
+            "",
+            Map.of(),
+            null,
+            null,
+            new Response.ViewComponent.Opens("mail.compose", Map.of("reply_to", "m1")));
+    var replyButton =
+        new Response.ViewComponent(
+            "button",
+            null,
+            null,
+            "Reply",
+            true,
+            null,
+            null,
+            null,
+            null,
+            List.of(reply),
+            null,
+            null,
+            null);
+    var form =
+        new Response.ViewComponent.Form(
+            "mail.send-message",
+            "Send a mail",
+            "Send",
+            List.of(
+                new Response.ViewComponent.FormField("to", "string", true, "To", "", "recipients"),
+                new Response.ViewComponent.FormField(
+                    "text", "string", false, "Text", "Hi,\n\nthanks.\n", "multiline"),
+                new Response.ViewComponent.FormField(
+                    "attachments", "list", false, "Files", null, "files")),
+            List.of(new Response.ViewComponent.Submit("Save draft", "mail.save-draft")),
+            new Response.ViewComponent.Lookup("contacts.search", "query"),
+            "mail.reader");
+    var formPart =
+        new Response.ViewComponent(
+            "form", null, null, null, null, null, null, null, null, null, form, null, null);
+    java.nio.file.Path ticketFile = Files.createTempFile("praksis-ticket", ".part");
+    var send =
+        new Response.CommandList.Command(
+            "mail.send-message",
+            "Send a mail",
+            null,
+            "mine",
+            "external",
+            null,
+            List.of(
+                new Response.CommandList.Param("to", "string", true, null, null, "recipients"),
+                new Response.CommandList.Param("text", "string", false, null, null, "multiline"),
+                new Response.CommandList.Param("attachments", "list", false, null, null, "files")));
+    var draft =
+        new Response.CommandList.Command(
+            "mail.save-draft",
+            "Save a draft",
+            null,
+            "mine",
+            "local-write",
+            null,
+            List.of(
+                new Response.CommandList.Param("to", "string", false, null, null, null),
+                new Response.CommandList.Param("text", "string", false, null, null, null)));
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Views v -> new Response.ViewList(List.of(reader, compose));
+              case Request.Commands c -> new Response.CommandList(List.of(send, draft));
+              case Request.ViewResolve v ->
+                  v.view().equals("mail.reader")
+                      ? new Response.ResolvedView(
+                          "mail.reader", "Mail", 1, List.of(), List.of(replyButton), List.of())
+                      : new Response.ResolvedView(
+                          "mail.compose", "Write", 1, List.of(), List.of(formPart), List.of());
+              case Request.Upload u ->
+                  new Response.Uploaded(
+                      "7c2d1d2e-0000-4000-8000-000000000001", ticketFile.toString());
+              case Request.Lookup l ->
+                  new Response.Suggestions(
+                      List.of(
+                          Map.of(
+                              "address", "ann@example.org", "display", "Ann <ann@example.org>")));
+              case Request.RunCommand run -> new Response.CommandStarted("ev1");
+              case Request.Outcome o ->
+                  new Response.Outcome(
+                      true,
+                      List.of(
+                          new Response.LogLines.Line(
+                              "t", "ev1", "mail.send-message", "send", "OK", "x")));
+              default -> null;
+            });
+    ViewsScreen screen = onFx(() -> new ViewsScreen(link));
+    javafx.scene.layout.BorderPane root = new javafx.scene.layout.BorderPane();
+    onFx(
+        () -> {
+          root.setCenter(screen.content());
+          javafx.stage.Stage stage = new javafx.stage.Stage();
+          stage.setScene(new javafx.scene.Scene(root, 1000, 700));
+          stage.show();
+          screen.refresh();
+          return null;
+        });
+    await("the reader", () -> screen.shown != null && texts(screen.shown).contains("Reply"));
+
+    // Reply opens the other view with the state that the button names
+    onFx(
+        () -> {
+          screen.shown.lookupAll(".button").stream()
+              .map(n -> (javafx.scene.control.Button) n)
+              .filter(b -> "Reply".equals(b.getText()))
+              .findFirst()
+              .orElseThrow()
+              .fire();
+          return null;
+        });
+    await(
+        "the writing view",
+        () -> screen.shown != null && texts(screen.shown).contains("Send a mail"));
+    assertThat(last(Request.ViewResolve.class).view()).isEqualTo("mail.compose");
+    assertThat(last(Request.ViewResolve.class).params()).containsEntry("reply_to", "m1");
+
+    // the fields are drawn as their widgets say
+    var area = (javafx.scene.control.TextArea) onFx(() -> screen.shown.lookup(".text-area"));
+    assertThat(onFx(() -> area.getText())).isEqualTo("Hi,\n\nthanks.\n"); // kept as given
+    var to = (javafx.scene.control.TextField) onFx(() -> screen.shown.lookup(".text-field"));
+
+    // typing a recipient asks the daemon for suggestions through the lookup of the view
+    onFx(
+        () -> {
+          to.setText("ann");
+          return null;
+        });
+    awaitRequest(daemon, Request.Lookup.class);
+    assertThat(last(Request.Lookup.class).view()).isEqualTo("mail.compose");
+    assertThat(last(Request.Lookup.class).capability()).isEqualTo("contacts.search");
+    assertThat(last(Request.Lookup.class).args()).containsEntry("query", "ann");
+
+    // a file is chosen, copied to the place the daemon gave, and named by its token only
+    java.nio.file.Path picked = Files.createTempFile("praksis-picked", ".txt");
+    Files.writeString(picked, "the notes");
+    files = List.of(picked);
+    onFx(
+        () -> {
+          screen.shown.lookupAll(".button").stream()
+              .map(n -> (javafx.scene.control.Button) n)
+              .filter(b -> "Attach...".equals(b.getText()))
+              .findFirst()
+              .orElseThrow()
+              .fire();
+          return null;
+        });
+    await(
+        "the file to be copied",
+        () -> {
+          try {
+            return Files.readString(ticketFile).equals("the notes");
+          } catch (java.io.IOException e) {
+            return false;
+          }
+        });
+
+    // Save draft: another command with only the fields that it has; local, so no question
+    onFx(
+        () -> {
+          to.setText("ann@example.org");
+          return null;
+        });
+    pressButton(screen, "Save draft");
+    awaitRequest(daemon, Request.RunCommand.class);
+    assertThat(last(Request.RunCommand.class).command()).isEqualTo("mail.save-draft");
+    assertThat(last(Request.RunCommand.class).args())
+        .containsEntry("to", "ann@example.org")
+        .containsKey("text")
+        .doesNotContainKey("attachments");
+    assertThat(asked).noneMatch(a -> a.startsWith("confirm: Send a mail"));
+
+    // Send leaves the machine: the person is asked; then the command gets the fields, the file by
+    // token
+    await("the writing view again", () -> texts(screen.shown).contains("Send a mail"));
+    onFx(
+        () -> {
+          to.setText("ann@example.org");
+          return null;
+        });
+    int before =
+        (int) daemon.received().stream().filter(Request.RunCommand.class::isInstance).count();
+    confirmAnswer = false;
+    pressButton(screen, "Send");
+    assertThat(asked).anyMatch(a -> a.startsWith("confirm: Send a mail"));
+    assertThat(daemon.received().stream().filter(Request.RunCommand.class::isInstance).count())
+        .isEqualTo(before); // no is no
+    confirmAnswer = true;
+    pressButton(screen, "Send");
+    await(
+        "the command",
+        () ->
+            daemon.received().stream().filter(Request.RunCommand.class::isInstance).count()
+                > before);
+    var sent = last(Request.RunCommand.class);
+    assertThat(sent.command()).isEqualTo("mail.send-message");
+    assertThat(sent.args()).containsEntry("to", "ann@example.org");
+    assertThat(sent.args().get("attachments").toString())
+        .contains("7c2d1d2e-0000-4000-8000-000000000001")
+        .contains(picked.getFileName().toString())
+        .doesNotContain(ticketFile.toString()); // the token, never a path
+
+    // and the view that the form names is shown after it worked
+    await("the reader again", () -> last(Request.ViewResolve.class).view().equals("mail.reader"));
+  }
+
+  private void pressButton(ViewsScreen screen, String label) throws Exception {
+    onFx(
+        () -> {
+          screen.shown.lookupAll(".button").stream()
+              .map(n -> (javafx.scene.control.Button) n)
+              .filter(b -> label.equals(b.getText()))
               .findFirst()
               .orElseThrow()
               .fire();

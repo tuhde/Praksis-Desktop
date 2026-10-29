@@ -41,6 +41,9 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
   private final Map<String, Object> state = new LinkedHashMap<>();
   private String shownView;
 
+  /** State for the view that is about to be opened (a reply opens the writing view with a mail). */
+  private Map<String, Object> pendingState;
+
   /** The rendered view's top node, for tests. */
   Node shown;
 
@@ -112,6 +115,10 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
 
   private void open(Response.ViewList.ViewInfo info) {
     state.clear();
+    if (pendingState != null) {
+      state.putAll(pendingState);
+      pendingState = null;
+    }
     shownView = null;
     shown = null;
     pane.setContent(null);
@@ -246,13 +253,53 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
   }
 
   @Override
-  public void submit(String command, Map<String, Object> args) {
-    start(command, args);
+  public void submit(String command, Map<String, Object> args, String thenOpen) {
+    Response.CommandList.Command known =
+        commands.stream().filter(c -> c.id().equals(command)).findFirst().orElse(null);
+    Runnable go = () -> start(command, args, thenOpen, false);
+    if (known != null
+        && (known.effect().equals("external") || known.effect().equals("destructive"))) {
+      confirm(
+          known.title(),
+          "This command has the effect '" + known.effect() + "': " + effectMeaning(known.effect()),
+          go);
+    } else {
+      go.run();
+    }
+  }
+
+  private static String effectMeaning(String effect) {
+    return effect.equals("external")
+        ? "it leaves this computer and cannot be taken back."
+        : "it cannot be undone.";
+  }
+
+  /** Shows another view of the list, with this state. */
+  @Override
+  public void open(String view, Map<String, Object> params) {
+    Response.ViewList.ViewInfo info =
+        views.stream().filter(v -> v.id().equals(view)).findFirst().orElse(null);
+    if (info == null) {
+      failed("There is no view '" + view + "'.");
+      return;
+    }
+    pendingState = new LinkedHashMap<>(params);
+    if (list.getSelectionModel().getSelectedItem() == info) {
+      open(info); // the same view again, with another state
+    } else {
+      list.getSelectionModel().select(info); // the listener opens it
+    }
+  }
+
+  /** The widgets of a form talk to the daemon through these. */
+  @Override
+  public Forms.Env formEnv(Response.ViewComponent.Lookup lookup) {
+    return env(shownView, lookup);
   }
 
   /** A form for the arguments that the view did not give. */
   private void askFor(Response.CommandList.Command command, Map<String, Object> given) {
-    Forms.Form form = Forms.build(command.params(), given);
+    Forms.Form form = Forms.build(command.params(), given, env(shownView, null));
     List<String> names = new ArrayList<>();
     command.params().forEach(p -> names.add(p.name()));
     javafx.scene.control.Dialog<Map<String, Object>> dialog = new javafx.scene.control.Dialog<>();
@@ -278,6 +325,15 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
   }
 
   private void start(String command, Map<String, Object> args) {
+    start(command, args, null, true);
+  }
+
+  /**
+   * Starts a command and says how it went. {@code reload}: ask for the view again afterwards,
+   * because its data has probably changed; a form does not, so that what a person has written is
+   * not lost when a draft is saved.
+   */
+  private void start(String command, Map<String, Object> args, String thenOpen, boolean reload) {
     status.setText("Running " + command + "...");
     Commands.run(
         link(),
@@ -287,10 +343,16 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
           status.setText("");
           if (Commands.succeeded(outcome)) {
             said(command + ": done.");
+            if (thenOpen != null) {
+              open(thenOpen, Map.of());
+              return;
+            }
           } else {
             failed(command + ": " + String.join("; ", Commands.lines(outcome)));
           }
-          reloadShown(); // the data has probably changed
+          if (reload) {
+            reloadShown(); // the data has probably changed
+          }
         },
         why -> {
           status.setText("");

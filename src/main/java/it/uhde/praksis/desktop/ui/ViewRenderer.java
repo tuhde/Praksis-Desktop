@@ -46,8 +46,19 @@ final class ViewRenderer {
     /** The person asked to save a file that the view offers. */
     void download(ViewComponent.Download download);
 
-    /** The person filled in a form and pressed its button. */
-    void submit(String command, Map<String, Object> args);
+    /**
+     * The person filled in a form and pressed one of its buttons. If {@code thenOpen} is not null,
+     * that view is shown when the command has worked.
+     */
+    void submit(String command, Map<String, Object> args, String thenOpen);
+
+    /** The person asked for another view, with this state. */
+    void open(String view, Map<String, Object> params);
+
+    /**
+     * What the widgets of a form need; {@code lookup} says where suggestions come from, or is null.
+     */
+    Forms.Env formEnv(ViewComponent.Lookup lookup);
 
     /** The commands of the daemon, to make forms from. */
     List<Response.CommandList.Command> commands();
@@ -278,7 +289,9 @@ final class ViewRenderer {
           if (sets != null) {
             host.select(sets.param(), sets.value(), sets.clear(), sets.then());
           }
-          if (action != null && action.download() != null) {
+          if (action != null && action.opens() != null) {
+            host.open(action.opens().view(), action.opens().params());
+          } else if (action != null && action.download() != null) {
             host.download(action.download());
           } else if (action != null) {
             host.act(action);
@@ -310,29 +323,74 @@ final class ViewRenderer {
     for (ViewComponent.FormField field : f.fields()) {
       params.add(
           new Response.CommandList.Param(
-              field.name(), field.type(), field.required(), null, field.label()));
+              field.name(), field.type(), field.required(), null, field.label(), field.widget()));
       if (field.value() != null) {
         initial.put(field.name(), field.value());
       }
     }
-    Forms.Form form = Forms.build(params, initial);
-    Button submit = new Button(f.submit() == null ? f.title() : f.submit());
+    Forms.Form form = Forms.build(params, initial, host.formEnv(f.lookup()));
     Label problem = new Label();
     problem.setStyle("-fx-text-fill: #b03a2e;");
-    submit.setOnAction(
+    problem.setWrapText(true);
+    HBox buttons = new HBox(8);
+    buttons
+        .getChildren()
+        .add(
+            submitButton(
+                f.submit() == null ? f.title() : f.submit(),
+                f.command(),
+                params,
+                form,
+                f,
+                problem));
+    for (ViewComponent.Submit other : f.others()) {
+      buttons
+          .getChildren()
+          .add(submitButton(other.label(), other.command(), params, form, f, problem));
+    }
+    Label title = new Label(f.title());
+    title.setStyle("-fx-font-weight: bold;");
+    return new VBox(6, title, form.node(), buttons, problem);
+  }
+
+  /**
+   * A button of a form. It starts its command with the fields that the command has: another button
+   * (save a draft) takes the same fields, and a field that the command does not have is not sent.
+   */
+  private Button submitButton(
+      String label,
+      String command,
+      List<Response.CommandList.Param> fields,
+      Forms.Form form,
+      ViewComponent.Form f,
+      Label problem) {
+    Button button = new Button(label);
+    button.setMnemonicParsing(false);
+    button.setOnAction(
         e -> {
           try {
             problem.setText("");
-            host.submit(f.command(), form.collect().call());
+            Map<String, Object> values = form.collect().call();
+            Response.CommandList.Command known =
+                host.commands().stream()
+                    .filter(k -> k.id().equals(command))
+                    .findFirst()
+                    .orElse(null);
+            if (known != null && !command.equals(f.command())) {
+              values
+                  .keySet()
+                  .retainAll(
+                      known.params().stream().map(Response.CommandList.Param::name).toList());
+            }
+            // only the main button leaves the form; saving a draft keeps what is written
+            host.submit(command, values, command.equals(f.command()) ? f.done() : null);
           } catch (IllegalArgumentException ex) {
             problem.setText(ex.getMessage());
           } catch (Exception ex) {
             problem.setText(String.valueOf(ex.getMessage()));
           }
         });
-    Label title = new Label(f.title());
-    title.setStyle("-fx-font-weight: bold;");
-    return new VBox(6, title, form.node(), submit, problem);
+    return button;
   }
 
   private Button actionButton(ViewComponent.Action a) {
@@ -340,7 +398,9 @@ final class ViewRenderer {
     b.setMnemonicParsing(false);
     b.setOnAction(
         e -> {
-          if (a.download() != null) {
+          if (a.opens() != null) {
+            host.open(a.opens().view(), a.opens().params());
+          } else if (a.download() != null) {
             host.download(a.download());
           } else {
             host.act(a);
