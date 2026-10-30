@@ -114,6 +114,9 @@ abstract class MailFixture {
     Assumptions.assumeTrue(
         Files.isRegularFile(ruleset.resolve("ruleset.toml")),
         "the ruleset Praksis-Mail is needed next to this repository");
+    Assumptions.assumeTrue(
+        Files.isRegularFile(archive("smtp")),
+        "the mail modules are needed: ./mvnw install in ../Praksis-Modules-Mail");
 
     server =
         new GreenMail(
@@ -219,8 +222,20 @@ abstract class MailFixture {
     return new Stage();
   }
 
+  /** The archive that the build of a mail module made. */
+  private static Path archive(String module) {
+    return Path.of(System.getProperty("praksis.mail.modules"))
+        .resolve("praksis-module-" + module + "/target/" + module + ".praksis-module")
+        .toAbsolutePath()
+        .normalize();
+  }
+
   void start() throws Exception {
     cli("modules", "lock");
+    // the mail modules are not in the image of the core: install them from their archives
+    for (String module : List.of("imap", "smtp", "contacts")) {
+      assertThat(cli("modules", "install", archive(module).toString())).contains("Installed");
+    }
     assertThat(cli("start")).contains("running");
     Prompts.use(prompts);
     window = onFx(() -> new MainWindow(Home.socket(home), (title, body) -> {}, null));

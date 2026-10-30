@@ -219,6 +219,9 @@
                  tests are skipped if it is not there -->
             <praksis.core.image>${project.basedir}/../Praksis/praksis-dist/target/praksis</praksis.core.image>
             <praksis.mail.ruleset>${project.basedir}/../Praksis-Mail</praksis.mail.ruleset>
+            <!-- the mail modules, built with './mvnw install' there: their archives are installed into the
+                 home of the test like a person does -->
+            <praksis.mail.modules>${project.basedir}/../Praksis-Modules-Mail</praksis.mail.modules>
             <testfx.visible>${testfx.visible}</testfx.visible>
           </systemPropertyVariables>
         </configuration>
