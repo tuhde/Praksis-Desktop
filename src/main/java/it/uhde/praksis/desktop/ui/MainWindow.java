@@ -157,6 +157,19 @@ final class MainWindow {
       tabs.getTabs().add(tab);
     }
 
+    // a view can ask for a screen by its name (the title of its tab)
+    screens.stream()
+        .filter(s -> s instanceof ViewsScreen)
+        .map(s -> (ViewsScreen) s)
+        .forEach(
+            views ->
+                views.screenOpener =
+                    name ->
+                        tabs.getTabs().stream()
+                            .filter(
+                                t -> t.getText().replaceAll(" \\(.*", "").equalsIgnoreCase(name))
+                            .findFirst()
+                            .ifPresent(t -> tabs.getSelectionModel().select(t)));
     if (first != null) {
       tabs.getSelectionModel().select(Integer.parseInt(first));
     }

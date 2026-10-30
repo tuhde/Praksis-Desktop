@@ -65,6 +65,9 @@ final class ViewRenderer {
     /** The person asked for another view, with this state. */
     void open(String view, Map<String, Object> params);
 
+    /** The person asked for a screen of this program (a tab) by its name, such as {@code agent}. */
+    void openScreen(String name);
+
     /**
      * What the widgets of a form need; {@code lookup} says where suggestions come from, or is null.
      */
@@ -373,7 +376,7 @@ final class ViewRenderer {
             host.select(sets.param(), sets.value(), sets.clear(), sets.then());
           }
           if (action != null && action.opens() != null) {
-            host.open(action.opens().view(), action.opens().params());
+            opens(action.opens());
           } else if (action != null && action.download() != null) {
             host.download(action.download());
           } else if (action != null) {
@@ -528,13 +531,22 @@ final class ViewRenderer {
     return button;
   }
 
+  /** Another view with its state, or a screen of this program by its name. */
+  private void opens(ViewComponent.Opens o) {
+    if (o.screen() != null) {
+      host.openScreen(o.screen());
+    } else {
+      host.open(o.view(), o.params());
+    }
+  }
+
   private Button actionButton(ViewComponent.Action a) {
     Button b = new Button(a.label());
     b.setMnemonicParsing(false);
     b.setOnAction(
         e -> {
           if (a.opens() != null) {
-            host.open(a.opens().view(), a.opens().params());
+            opens(a.opens());
           } else if (a.download() != null) {
             host.download(a.download());
           } else {

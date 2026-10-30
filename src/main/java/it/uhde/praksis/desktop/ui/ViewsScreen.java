@@ -415,6 +415,14 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
     }
   }
 
+  /** What shows a screen (a tab) by its name; the main window sets it. */
+  java.util.function.Consumer<String> screenOpener = name -> {};
+
+  @Override
+  public void openScreen(String name) {
+    screenOpener.accept(name);
+  }
+
   /** The widgets of a form talk to the daemon through these. */
   @Override
   public Forms.Env formEnv(Response.ViewComponent.Lookup lookup) {

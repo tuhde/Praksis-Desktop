@@ -36,6 +36,7 @@ final class AgentScreen extends Screen {
   final TextArea detail = Screen.details();
   final Button export = new Button("Export...");
   final Button drop = new Button("Drop...");
+  final Button write = new Button("Write tests...");
   private Response.StagedDetail shown;
 
   AgentScreen(Link link) {
@@ -65,19 +66,27 @@ final class AgentScreen extends Screen {
     drop.setDisable(true);
     export.setOnAction(e -> export());
     drop.setOnAction(e -> drop());
+    write.setOnAction(e -> writeTests());
     Button reload = new Button("Look again");
     reload.setOnAction(e -> refresh());
 
     SplitPane split = new SplitPane(table, detail);
     split.setOrientation(javafx.geometry.Orientation.VERTICAL);
     split.setDividerPositions(0.35);
-    VBox box = new VBox(8, split, new HBox(8, export, drop, reload));
+    VBox box = new VBox(8, split, new HBox(8, write, export, drop, reload));
     VBox.setVgrow(split, Priority.ALWAYS);
     return framed(box);
   }
 
   @Override
   void refresh() {
+    refresh(null, false);
+  }
+
+  /**
+   * Asks for the list again, and then says {@code words} (the list's own refresh clears the line).
+   */
+  private void refresh(String words, boolean problem) {
     ask(
         new Request.Staged(),
         Response.StagedList.class,
@@ -105,6 +114,13 @@ final class AgentScreen extends Screen {
                     }
                   });
           clear();
+          if (words != null) {
+            if (problem) {
+              failed(words);
+            } else {
+              said(words);
+            }
+          }
         });
   }
 
@@ -188,6 +204,47 @@ final class AgentScreen extends Screen {
         "Look at the files, then commit and push them yourself: Praksis does neither. When they are"
             + " in the layer, an update of the layers brings them in.");
     return lines;
+  }
+
+  /**
+   * Asks which rule has no test, and starts the command of the agent ruleset that has a model write
+   * one. The result shows up in the list when the checks passed, and otherwise as a note.
+   */
+  private void writeTests() {
+    ask(
+        new Request.Untested(),
+        Response.UntestedRules.class,
+        rules -> {
+          if (rules.items().isEmpty()) {
+            said("Every rule in a layer that takes proposals has a test.");
+            return;
+          }
+          List<String> names =
+              rules.items().stream().map(r -> r.id() + "  (" + r.layer() + ")").toList();
+          Prompts.current()
+              .pick("Write tests for a rule", "Rule without a test:", names)
+              .ifPresent(
+                  picked -> {
+                    String rule = picked.substring(0, picked.indexOf("  ("));
+                    said("The agent is writing tests for " + rule + " (this takes a while)...");
+                    Commands.run(
+                        link(),
+                        "agent.write-tests",
+                        Map.<String, Object>of("rule", rule),
+                        outcome -> {
+                          if (Commands.succeeded(outcome)) {
+                            refresh(
+                                "The agent is done with " + rule + ": see the list and the notes.",
+                                false);
+                          } else {
+                            refresh(
+                                "agent.write-tests: " + String.join("; ", Commands.lines(outcome)),
+                                true);
+                          }
+                        },
+                        why -> failed("agent.write-tests: " + why));
+                  });
+        });
   }
 
   private void drop() {

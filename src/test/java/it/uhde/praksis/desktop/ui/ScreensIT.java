@@ -40,6 +40,7 @@ class ScreensIT {
   private volatile List<java.nio.file.Path> files = List.of();
   private volatile Optional<java.nio.file.Path> saveTarget = Optional.empty();
   private volatile Optional<java.nio.file.Path> directoryTarget = Optional.empty();
+  private volatile Optional<String> pickAnswer = Optional.empty();
 
   /** Answers the prompts as the test says. */
   private final Prompts prompts =
@@ -60,6 +61,12 @@ class ScreensIT {
         public Optional<java.nio.file.Path> saveAs(String header, String suggestedName) {
           asked.add("saveAs: " + header + " / " + suggestedName);
           return saveTarget;
+        }
+
+        @Override
+        public Optional<String> pick(String header, String label, List<String> options) {
+          asked.add("pick: " + header + " / " + options);
+          return pickAnswer.isPresent() ? Optional.of(options.get(0)) : Optional.empty();
         }
 
         @Override
@@ -550,6 +557,152 @@ class ScreensIT {
     assertThat(last(Request.StagedDrop.class)).isEqualTo(new Request.StagedDrop("0001-abc"));
     await("the list to be empty", () -> screen.table.getItems().isEmpty());
     assertThat(asked).anyMatch(a -> a.startsWith("confirm: Drop 0001-abc"));
+  }
+
+  @Test
+  void theAgentTabOffersTheRulesWithoutATestAndStartsTheCommandThatWritesThem() throws Exception {
+    java.util.concurrent.atomic.AtomicReference<List<Response.UntestedRules.Rule>> untested =
+        new java.util.concurrent.atomic.AtomicReference<>(
+            List.of(
+                new Response.UntestedRules.Rule("mail.50-demo", "mine", "local-write"),
+                new Response.UntestedRules.Rule("mail.60-other", "mine", "local-write")));
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Staged s -> new Response.StagedList(List.of());
+              case Request.Untested u -> new Response.UntestedRules(untested.get());
+              case Request.RunCommand run -> new Response.CommandStarted("ev9");
+              case Request.Outcome o ->
+                  new Response.Outcome(
+                      true,
+                      List.of(
+                          new Response.LogLines.Line(
+                              "t",
+                              "ev9",
+                              "agent.write-tests",
+                              "note",
+                              "OK",
+                              "praksis.notes.save")));
+              default -> null;
+            });
+    AgentScreen screen = onFx(() -> new AgentScreen(link));
+    onFx(screen::content);
+    onFx(
+        () -> {
+          screen.refresh();
+          return null;
+        });
+    await("the empty list", () -> screen.detail.getText().contains("has not staged anything"));
+
+    // cancelling the choice starts nothing
+    onFx(
+        () -> {
+          screen.write.fire();
+          return null;
+        });
+    await("the question", () -> asked.stream().anyMatch(a -> a.startsWith("pick: Write tests")));
+    assertThat(asked)
+        .contains("pick: Write tests for a rule / [mail.50-demo  (mine), mail.60-other  (mine)]");
+    Thread.sleep(300);
+    assertThat(daemon.received().stream().filter(r -> r instanceof Request.RunCommand)).isEmpty();
+
+    // choosing one starts the command with that rule, and the list is asked for again after it
+    pickAnswer = Optional.of("x");
+    int staged = (int) daemon.received().stream().filter(r -> r instanceof Request.Staged).count();
+    onFx(
+        () -> {
+          screen.write.fire();
+          return null;
+        });
+    awaitRequest(daemon, Request.RunCommand.class);
+    assertThat(last(Request.RunCommand.class).command()).isEqualTo("agent.write-tests");
+    assertThat(last(Request.RunCommand.class).args()).isEqualTo(Map.of("rule", "mail.50-demo"));
+    await(
+        "the list again",
+        () -> daemon.received().stream().filter(r -> r instanceof Request.Staged).count() > staged);
+    await("the words", () -> screen.message().contains("is done with mail.50-demo"));
+
+    // nothing to write tests for says so
+    untested.set(List.of());
+    pickAnswer = Optional.empty();
+    onFx(
+        () -> {
+          screen.write.fire();
+          return null;
+        });
+    await("the answer", () -> screen.message().contains("has a test"));
+  }
+
+  @Test
+  void aButtonOfAViewCanOpenAScreenOfTheProgramByItsName() throws Exception {
+    var info = new Response.ViewList.ViewInfo("agent", "Agent", null, 1, "mine", List.of());
+    var button =
+        new Response.ViewComponent(
+            "button",
+            null,
+            null,
+            "Open the tab Agent",
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(
+                new Response.ViewComponent.Action(
+                    "Open the tab Agent",
+                    "",
+                    Map.of(),
+                    null,
+                    null,
+                    new Response.ViewComponent.Opens("", Map.of(), "agent"))),
+            null,
+            null,
+            null,
+            null);
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Views v -> new Response.ViewList(List.of(info));
+              case Request.Commands c -> new Response.CommandList(List.of());
+              case Request.ViewResolve v ->
+                  new Response.ResolvedView(
+                      "agent", "Agent", 1, List.of(), List.of(button), List.of());
+              default -> null;
+            });
+    ViewsScreen screen = onFx(() -> new ViewsScreen(link));
+    List<String> opened = new java.util.concurrent.CopyOnWriteArrayList<>();
+    screen.screenOpener = opened::add;
+    onFx(
+        () -> {
+          screen.content();
+          javafx.stage.Stage stage = new javafx.stage.Stage();
+          stage.setScene(new javafx.scene.Scene((javafx.scene.Parent) screen.content(), 900, 600));
+          stage.show();
+          screen.refresh();
+          return null;
+        });
+    await(
+        "the button",
+        () -> screen.shown != null && texts(screen.shown).contains("Open the tab Agent"));
+
+    long resolved =
+        daemon.received().stream().filter(r -> r instanceof Request.ViewResolve).count();
+    onFx(
+        () -> {
+          screen.shown.lookupAll(".button").stream()
+              .map(n -> (javafx.scene.control.Button) n)
+              .filter(b -> "Open the tab Agent".equals(b.getText()))
+              .findFirst()
+              .orElseThrow()
+              .fire();
+          return null;
+        });
+
+    assertThat(opened).containsExactly("agent");
+    // and no view was asked for in its place
+    Thread.sleep(300);
+    assertThat(daemon.received().stream().filter(r -> r instanceof Request.ViewResolve).count())
+        .isEqualTo(resolved);
   }
 
   @Test

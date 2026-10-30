@@ -29,6 +29,11 @@ interface Prompts {
     return List.of();
   }
 
+  /** Asks to pick one of the options (a list that can be long); empty if the person cancelled. */
+  default Optional<String> pick(String header, String label, List<String> options) {
+    return Optional.empty();
+  }
+
   /** Asks for a directory (a checkout to write files into); empty if the person cancelled. */
   default Optional<java.nio.file.Path> chooseDirectory(String header) {
     return Optional.empty();
@@ -92,6 +97,16 @@ interface Prompts {
             chooser.setTitle(header);
             List<java.io.File> files = chooser.showOpenMultipleDialog(null);
             return files == null ? List.of() : files.stream().map(java.io.File::toPath).toList();
+          }
+
+          @Override
+          public Optional<String> pick(String header, String label, List<String> options) {
+            javafx.scene.control.ChoiceDialog<String> dialog =
+                new javafx.scene.control.ChoiceDialog<>(options.get(0), options);
+            dialog.setTitle(header);
+            dialog.setHeaderText(header);
+            dialog.setContentText(label);
+            return dialog.showAndWait();
           }
 
           @Override
