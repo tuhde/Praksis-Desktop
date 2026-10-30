@@ -982,6 +982,116 @@ class ScreensIT {
         () -> "invoice".equals(last(Request.ViewResolve.class).params().get("query")));
   }
 
+  @Test
+  void theMicrophoneOfAnInputListensOnceAndWhatWasSaidIsSearchedForAndNothingElseHappens()
+      throws Exception {
+    var info = new Response.ViewList.ViewInfo("mail.inbox", "Mail", null, 1, "mine", List.of());
+    java.util.function.Function<String, Response.ViewComponent> input =
+        text ->
+            new Response.ViewComponent(
+                "input",
+                text,
+                null,
+                "Search",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                new Response.ViewComponent.Select("query", null),
+                null,
+                null,
+                new Response.ViewComponent.Dictate("speech.listen"));
+    java.util.concurrent.atomic.AtomicReference<Response> said =
+        new java.util.concurrent.atomic.AtomicReference<>(
+            new Response.Dictated("invoices from anna", true));
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Views v -> new Response.ViewList(List.of(info));
+              case Request.Commands c -> new Response.CommandList(List.of());
+              case Request.ViewResolve v ->
+                  new Response.ResolvedView(
+                      "mail.inbox",
+                      "Mail",
+                      1,
+                      List.of(),
+                      List.of(input.apply(String.valueOf(v.params().getOrDefault("query", "")))),
+                      List.of());
+              case Request.Dictate d -> said.get();
+              default -> null;
+            });
+    ViewsScreen screen = onFx(() -> new ViewsScreen(link));
+    javafx.scene.layout.BorderPane root = new javafx.scene.layout.BorderPane();
+    onFx(
+        () -> {
+          root.setCenter(screen.content());
+          javafx.stage.Stage stage = new javafx.stage.Stage();
+          stage.setScene(new javafx.scene.Scene(root, 900, 600));
+          stage.show();
+          screen.refresh();
+          return null;
+        });
+    await("the view", () -> screen.shown != null && screen.shown.lookup("#dictate") != null);
+    // nothing listens until the button is pressed
+    assertThat(daemon.received().stream().filter(r -> r instanceof Request.Dictate)).isEmpty();
+
+    onFx(
+        () -> {
+          ((javafx.scene.control.Button) screen.shown.lookup("#dictate")).fire();
+          return null;
+        });
+
+    awaitRequest(daemon, Request.Dictate.class);
+    assertThat(last(Request.Dictate.class))
+        .isEqualTo(new Request.Dictate("mail.inbox", "speech.listen"));
+    await(
+        "the search for what was said",
+        () -> "invoices from anna".equals(last(Request.ViewResolve.class).params().get("query")));
+    await(
+        "the button to be ready again",
+        () -> {
+          var b = (javafx.scene.control.Button) screen.shown.lookup("#dictate");
+          return b != null && !b.isDisabled() && "Speak".equals(b.getText());
+        });
+    assertThat(
+            onFx(
+                () ->
+                    ((javafx.scene.control.TextField) screen.shown.lookup(".text-field"))
+                        .getText()))
+        .isEqualTo("invoices from anna");
+
+    // nothing heard: said so, nothing searched for, and the button works again
+    int before = daemon.received().size();
+    said.set(new Response.Dictated("", false));
+    onFx(
+        () -> {
+          ((javafx.scene.control.Button) screen.shown.lookup("#dictate")).fire();
+          return null;
+        });
+    await("the message", () -> screen.message().contains("Nothing was heard"));
+    assertThat(
+            daemon.received().stream().skip(before).filter(r -> r instanceof Request.ViewResolve))
+        .isEmpty();
+
+    // a refusal (no grant) is shown as it is
+    said.set(new Response.Error("layer 'mine' has no grant"));
+    onFx(
+        () -> {
+          ((javafx.scene.control.Button) screen.shown.lookup("#dictate")).fire();
+          return null;
+        });
+    await("the refusal", () -> screen.message().contains("has no grant"));
+    await(
+        "the button to be ready again",
+        () -> !((javafx.scene.control.Button) screen.shown.lookup("#dictate")).isDisabled());
+  }
+
   private static Response.ViewComponent richPart(Response.ViewComponent.Rich rich) {
     return new Response.ViewComponent(
         "richtext",

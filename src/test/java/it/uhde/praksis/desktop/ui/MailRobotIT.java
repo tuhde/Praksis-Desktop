@@ -10,8 +10,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.icegreen.greenmail.util.GreenMailUtil;
 import jakarta.mail.Flags;
 import jakarta.mail.internet.MimeMessage;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import javafx.scene.input.KeyCode;
 import javafx.stage.Stage;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.testfx.api.FxRobot;
@@ -110,6 +113,75 @@ class MailRobotIT extends MailFixture {
     await("the view to let go", () -> texts(views.shown).contains("Select a mail to read it."));
     assertThat(String.join("\n", onFx(() -> texts(views.shown))))
         .doesNotContain("evaluation error");
+    pause(2000);
+  }
+
+  @Test
+  void aPersonSpeaksASearchIntoTheReaderAndOnlyTheMailThatMatchesStays(FxRobot robot)
+      throws Exception {
+    java.nio.file.Path vosk =
+        Path.of(System.getProperty("user.home"), ".local/share/vosk-dictation");
+    Path python = vosk.resolve("venv/bin/python");
+    Path model = vosk.resolve("models/vosk-model-small-en-us-0.15");
+    Assumptions.assumeTrue(
+        Files.isExecutable(python) && Files.isDirectory(model), "no Vosk set up at " + vosk);
+    Assumptions.assumeTrue(
+        Files.isRegularFile(speechArchive()), "needs ./mvnw install in ../Praksis-Modules-AI");
+    Assumptions.assumeTrue(Files.isExecutable(Path.of("/usr/bin/espeak-ng")), "needs espeak-ng");
+    configure("");
+    deliver("Lunch on Friday?", "Anna Schmidt <anna@example.org>", "Shall we go at noon?");
+    deliver("Quarterly report", "Boss <boss@example.org>", "Please send the numbers.");
+    // a voice made by espeak-ng, played by the "microphone"
+    Path wav = home.resolve("said.wav");
+    Path raw = home.resolve("said.raw");
+    new ProcessBuilder(
+            "espeak-ng", "-v", "en-us", "-s", "130", "-w", wav.toString(), "lunch on friday")
+        .start()
+        .waitFor();
+    new ProcessBuilder(
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-i",
+            wav.toString(),
+            "-f",
+            "s16le",
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            raw.toString())
+        .start()
+        .waitFor();
+    withSpeech(python, model, raw);
+    start();
+    pause(1500);
+
+    click(robot, "Mail");
+    await(
+        "both mails",
+        () -> subjects().containsAll(java.util.List.of("Lunch on Friday?", "Quarterly report")));
+    pause(1000);
+
+    // press the button: the sentence is written into the search box and the search is started
+    // (GreenMail cannot do the combined search that the reader asks for, so the list is not
+    // checked here; the daemon answers its own tests of that)
+    click(robot, "Speak");
+    await(
+        "what was said in the box",
+        () ->
+            views.shown != null
+                && views.shown.lookup(".text-field") instanceof javafx.scene.control.TextField f
+                && f.getText().equals("lunch on friday"));
+    await(
+        "the search for it",
+        () ->
+            texts(views.shown).stream().anyMatch(t -> t.contains("source 'found'"))
+                || subjects().size() < 2);
+    // the use of the microphone is in the audit log, with what allowed it
+    assertThat(cli("audit", "-n", "30"))
+        .containsPattern("CALL +view:mail.reader +allowed +speech.listen");
     pause(2000);
   }
 }

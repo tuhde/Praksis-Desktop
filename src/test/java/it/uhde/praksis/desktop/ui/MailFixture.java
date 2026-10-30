@@ -230,11 +230,60 @@ abstract class MailFixture {
         .normalize();
   }
 
+  /** The archive of the speech module, which is in the repository of the AI modules. */
+  static Path speechArchive() {
+    return Path.of(System.getProperty("praksis.ai.modules"))
+        .resolve("praksis-module-speech/target/speech.praksis-module")
+        .toAbsolutePath()
+        .normalize();
+  }
+
+  /** Whether the speech module is installed with this fixture (see {@link #withSpeech}). */
+  private boolean speech;
+
+  /**
+   * Gives the home the speech module with the Vosk of the person, and a microphone that plays a
+   * recording; call it after {@link #configure}.
+   */
+  void withSpeech(Path python, Path model, Path recording) throws Exception {
+    speech = true;
+    Path toml = home.resolve("praksis.toml");
+    Files.writeString(
+        toml,
+        Files.readString(toml)
+                .replace("enabled_modules = [\"imap\"", "enabled_modules = [\"speech\", \"imap\"")
+            + """
+
+            [module.speech]
+            python = ["%s"]
+            record_command = ["cat", "%s"]
+
+            [module.speech.en]
+            model = "%s"
+            language = "en"
+            """
+                .formatted(python, recording, model));
+    Path policy = home.resolve("policy.toml");
+    Files.writeString(
+        policy,
+        Files.readString(policy)
+            + """
+
+            [[grant]]
+            id = "speech-listen"
+            layer = "ruleset"
+            capability = "speech.listen"
+            """);
+  }
+
   void start() throws Exception {
     cli("modules", "lock");
     // the mail modules are not in the image of the core: install them from their archives
     for (String module : List.of("imap", "smtp", "contacts")) {
       assertThat(cli("modules", "install", archive(module).toString())).contains("Installed");
+    }
+    if (speech) {
+      assertThat(cli("modules", "install", speechArchive().toString())).contains("Installed");
     }
     assertThat(cli("start")).contains("running");
     Prompts.use(prompts);

@@ -293,6 +293,38 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
    * is left in the private directory is removed whatever the person decides.
    */
   @Override
+  public void dictate(String capability, java.util.function.Consumer<String> heard) {
+    String view = shownView;
+    if (view == null) {
+      heard.accept("");
+      return;
+    }
+    status.setText("Listening...");
+    Work.run(
+        () -> link().ask(new Request.Dictate(view, capability)),
+        response -> {
+          status.setText("");
+          if (response instanceof Response.Dictated d && d.heard()) {
+            heard.accept(d.text().strip());
+            return;
+          }
+          if (response instanceof Response.Dictated) {
+            said("Nothing was heard.");
+          } else if (response instanceof Response.Error e) {
+            failed(e.message());
+          } else {
+            failed("The daemon answered with something unexpected.");
+          }
+          heard.accept("");
+        },
+        why -> {
+          status.setText("");
+          failed("Listening failed: " + why);
+          heard.accept("");
+        });
+  }
+
+  @Override
   public void download(Response.ViewComponent.Download download) {
     String view = shownView;
     if (view == null) {

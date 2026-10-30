@@ -43,6 +43,13 @@ final class ViewRenderer {
     /** The person pressed a button of a row or of the view. */
     void act(ViewComponent.Action action);
 
+    /**
+     * The person pressed the microphone of an input: listen with the capability that the view
+     * names, and say what was heard (empty if nothing was, or it failed, which is shown) when it is
+     * over.
+     */
+    void dictate(String capability, java.util.function.Consumer<String> heard);
+
     /** A row was dragged onto a row that accepts it: start the command with the dragged value. */
     void drop(ViewComponent.Drop drop, String dragged);
 
@@ -406,7 +413,32 @@ final class ViewRenderer {
             field.selectAll();
           });
     }
-    return field;
+    if (c.dictate() == null) {
+      return field;
+    }
+    // push to talk: the button listens once, and what was said is written into the field and
+    // sent as if the person had pressed Enter
+    Button mic = new Button("Speak");
+    mic.setMnemonicParsing(false);
+    mic.setId("dictate");
+    mic.setOnAction(
+        e -> {
+          mic.setDisable(true);
+          mic.setText("Listening...");
+          host.dictate(
+              c.dictate().capability(),
+              heard -> {
+                mic.setDisable(false);
+                mic.setText("Speak");
+                if (!heard.isBlank()) {
+                  field.setText(heard);
+                  field.fireEvent(new javafx.event.ActionEvent());
+                }
+              });
+        });
+    HBox row = new HBox(6, field, mic);
+    HBox.setHgrow(field, javafx.scene.layout.Priority.ALWAYS);
+    return row;
   }
 
   private Node form(ViewComponent c) {

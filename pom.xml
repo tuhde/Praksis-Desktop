@@ -222,6 +222,8 @@
             <!-- the mail modules, built with './mvnw install' there: their archives are installed into the
                  home of the test like a person does -->
             <praksis.mail.modules>${project.basedir}/../Praksis-Modules-Mail</praksis.mail.modules>
+            <!-- the speech module, for the tests of the microphone -->
+            <praksis.ai.modules>${project.basedir}/../Praksis-Modules-AI</praksis.ai.modules>
             <testfx.visible>${testfx.visible}</testfx.visible>
           </systemPropertyVariables>
         </configuration>
