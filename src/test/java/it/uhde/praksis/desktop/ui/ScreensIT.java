@@ -39,6 +39,7 @@ class ScreensIT {
   private volatile boolean confirmAnswer = true;
   private volatile List<java.nio.file.Path> files = List.of();
   private volatile Optional<java.nio.file.Path> saveTarget = Optional.empty();
+  private volatile Optional<java.nio.file.Path> directoryTarget = Optional.empty();
 
   /** Answers the prompts as the test says. */
   private final Prompts prompts =
@@ -59,6 +60,12 @@ class ScreensIT {
         public Optional<java.nio.file.Path> saveAs(String header, String suggestedName) {
           asked.add("saveAs: " + header + " / " + suggestedName);
           return saveTarget;
+        }
+
+        @Override
+        public Optional<java.nio.file.Path> chooseDirectory(String header) {
+          asked.add("chooseDirectory: " + header);
+          return directoryTarget;
         }
 
         @Override
@@ -428,6 +435,121 @@ class ScreensIT {
         });
     await("the errors", () -> screen.detail.getText().contains("ERROR access 06.trash"));
     assertThat(onFx(() -> screen.approve.isDisable())).isTrue();
+  }
+
+  @Test
+  void theStagedChangesOfTheAgentAreCheckedExportedIntoACheckoutAndDropped() throws Exception {
+    var change =
+        new Response.StagedList.Staged(
+            "0001-abc",
+            "mine",
+            "mail.50-demo",
+            "Tests written by the agent",
+            "2026-10-30T10:00:00Z",
+            List.of("tests/mail.50-demo.toml"));
+    var good =
+        new Response.Verification(true, "t", 3, 0, 0, List.of(), "AUTOMATIC", List.of(), null);
+    var bad =
+        new Response.Verification(
+            true,
+            "t",
+            3,
+            1,
+            0,
+            List.of(new Response.Verification.Finding("ERROR", "test", "tests/x.toml", "broken")),
+            "AUTOMATIC",
+            List.of(),
+            null);
+    java.util.concurrent.atomic.AtomicReference<Response.Verification> verification =
+        new java.util.concurrent.atomic.AtomicReference<>(good);
+    java.util.concurrent.atomic.AtomicBoolean dropped =
+        new java.util.concurrent.atomic.AtomicBoolean();
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Staged s ->
+                  new Response.StagedList(dropped.get() ? List.of() : List.of(change));
+              case Request.StagedShow s ->
+                  new Response.StagedDetail(
+                      change,
+                      Map.of("tests/mail.50-demo.toml", "format_version = 1\n"),
+                      verification.get());
+              case Request.StagedDrop d -> {
+                dropped.set(true);
+                yield new Response.Done("Dropped " + d.id() + ".");
+              }
+              default -> null;
+            });
+    AgentScreen screen = onFx(() -> new AgentScreen(link));
+    onFx(screen::content);
+    onFx(
+        () -> {
+          screen.refresh();
+          return null;
+        });
+    await("the change", () -> screen.table.getItems().size() == 1);
+    await("the files", () -> screen.detail.getText().contains("format_version = 1"));
+    assertThat(onFx(() -> screen.detail.getText()))
+        .contains("Written by the maintenance agent for rule mail.50-demo of layer mine")
+        .contains("--- tests/mail.50-demo.toml");
+    assertThat(onFx(() -> screen.export.isDisable())).isFalse();
+
+    // export writes into the directory the person chose, and never over a file
+    Path checkout = Files.createTempDirectory("checkout");
+    directoryTarget = Optional.of(checkout);
+    onFx(
+        () -> {
+          screen.export.fire();
+          return null;
+        });
+    await("the file", () -> Files.exists(checkout.resolve("tests/mail.50-demo.toml")));
+    assertThat(Files.readString(checkout.resolve("tests/mail.50-demo.toml")))
+        .isEqualTo("format_version = 1\n");
+    await(
+        "the words",
+        () ->
+            asked.stream()
+                .anyMatch(
+                    a ->
+                        a.startsWith("show: Exported")
+                            && a.contains("commit and push them yourself")));
+    assertThat(asked).contains("chooseDirectory: Your checkout of the layer mine");
+    Files.writeString(checkout.resolve("tests/mail.50-demo.toml"), "mine");
+    onFx(
+        () -> {
+          screen.export.fire();
+          return null;
+        });
+    await("the refusal", () -> screen.message().contains("is there already"));
+    assertThat(Files.readString(checkout.resolve("tests/mail.50-demo.toml"))).isEqualTo("mine");
+    directoryTarget = Optional.empty(); // a person who cancels writes nothing
+    onFx(
+        () -> {
+          screen.export.fire();
+          return null;
+        });
+
+    // a change whose checks have errors cannot be exported from here
+    verification.set(bad);
+    onFx(
+        () -> {
+          screen.refresh();
+          return null;
+        });
+    await("the errors", () -> screen.detail.getText().contains("ERROR test"));
+    assertThat(onFx(() -> screen.export.isDisable())).isTrue();
+
+    // dropping asks first
+    confirmAnswer = true;
+    onFx(
+        () -> {
+          screen.drop.fire();
+          return null;
+        });
+    awaitRequest(daemon, Request.StagedDrop.class);
+    assertThat(last(Request.StagedDrop.class)).isEqualTo(new Request.StagedDrop("0001-abc"));
+    await("the list to be empty", () -> screen.table.getItems().isEmpty());
+    assertThat(asked).anyMatch(a -> a.startsWith("confirm: Drop 0001-abc"));
   }
 
   @Test

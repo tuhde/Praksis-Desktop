@@ -29,6 +29,11 @@ interface Prompts {
     return List.of();
   }
 
+  /** Asks for a directory (a checkout to write files into); empty if the person cancelled. */
+  default Optional<java.nio.file.Path> chooseDirectory(String header) {
+    return Optional.empty();
+  }
+
   /**
    * Asks where to save a file; empty if the person cancelled. The person chooses the place and the
    * name, so nothing a mail suggests is written anywhere without them.
@@ -87,6 +92,14 @@ interface Prompts {
             chooser.setTitle(header);
             List<java.io.File> files = chooser.showOpenMultipleDialog(null);
             return files == null ? List.of() : files.stream().map(java.io.File::toPath).toList();
+          }
+
+          @Override
+          public Optional<java.nio.file.Path> chooseDirectory(String header) {
+            javafx.stage.DirectoryChooser chooser = new javafx.stage.DirectoryChooser();
+            chooser.setTitle(header);
+            java.io.File directory = chooser.showDialog(null);
+            return Optional.ofNullable(directory).map(java.io.File::toPath);
           }
 
           @Override

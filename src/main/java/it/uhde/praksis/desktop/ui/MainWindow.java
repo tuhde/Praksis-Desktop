@@ -133,6 +133,7 @@ final class MainWindow {
             new GrantsScreen(link),
             new LogScreen(link),
             new CommandsScreen(link),
+            new AgentScreen(link),
             new ViewsScreen(link),
             new ProposalsScreen(link));
     tabs = new TabPane(new Tab("Overview", overview()));
