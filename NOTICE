@@ -2,3 +2,16 @@ Praksis Desktop
 Copyright 2026 Till Uhde
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The runtime image of the program contains the following third-party software as Java modules.
+Each keeps its own license.
+- OpenJFX (javafx.base, javafx.controls, javafx.graphics) 25 - GNU General Public License 2 with
+  the Classpath Exception - https://openjfx.io
+- The Java runtime that jlink put together (OpenJDK) - GNU General Public License 2 with the
+  Classpath Exception; its legal notices are in the directory legal/ of the image
+  https://openjdk.org
+- Jackson (annotations, core, databind) 2.22 - Apache License 2.0
+  https://github.com/FasterXML/jackson
+
+What is used only to build and test (JUnit, AssertJ, GreenMail, TestFX) is not part of what is
+shipped.
