@@ -339,6 +339,8 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
   public void drop(Response.ViewComponent.Drop drop, String dragged) {
     Map<String, Object> args = new LinkedHashMap<>(drop.args());
     args.put(drop.param(), dragged);
+    // a row that is moved is no longer where it was: the view must not go on showing it as chosen
+    state.values().removeIf(dragged::equals);
     act(new Response.ViewComponent.Action("Move", drop.command(), args, null));
   }
 

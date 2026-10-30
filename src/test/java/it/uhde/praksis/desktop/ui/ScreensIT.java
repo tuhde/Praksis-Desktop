@@ -1716,6 +1716,58 @@ class ScreensIT {
   }
 
   @Test
+  void aMailThatIsDroppedOnAFolderIsNoLongerTheOneThatIsChosen() throws Exception {
+    var info = new Response.ViewList.ViewInfo("mail.inbox", "Mail", null, 1, "mine", List.of());
+    var drop = new Response.ViewComponent.Drop("mail.file", "message", Map.of("folder", "Archive"));
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Views v -> new Response.ViewList(List.of(info));
+              case Request.Commands c -> new Response.CommandList(List.of());
+              case Request.ViewResolve v ->
+                  new Response.ResolvedView(
+                      "mail.inbox", "Mail", 1, List.of(), List.of(), List.of());
+              case Request.RunCommand run -> new Response.CommandStarted("ev1");
+              case Request.Outcome o ->
+                  new Response.Outcome(
+                      true,
+                      List.of(
+                          new Response.LogLines.Line("t", "ev1", "mail.file", "move", "OK", "x")));
+              default -> null;
+            });
+    ViewsScreen screen = onFx(() -> new ViewsScreen(link));
+    onFx(
+        () -> {
+          screen.content();
+          screen.refresh();
+          return null;
+        });
+    await("the view", () -> screen.shown != null);
+    onFx(
+        () -> {
+          screen.select("message", "/mail/cur/1.a:2,S", List.of(), null);
+          screen.select("folder", "INBOX", List.of(), null);
+          return null;
+        });
+    await("the chosen mail", () -> last(Request.ViewResolve.class).params().containsKey("message"));
+
+    onFx(
+        () -> {
+          screen.drop(drop, "/mail/cur/1.a:2,S");
+          return null;
+        });
+
+    // the mail is gone from where it was: the next request for the view no longer names it, and
+    // everything else that was chosen stays
+    awaitRequest(daemon, Request.RunCommand.class);
+    await(
+        "the view again",
+        () ->
+            !last(Request.ViewResolve.class).params().containsKey("message")
+                && last(Request.ViewResolve.class).params().containsKey("folder"));
+  }
+
+  @Test
   void aDaemonThatRefusesAViewForItsSchemaIsReported() throws Exception {
     var info = new Response.ViewList.ViewInfo("mail.inbox", "Mail", null, 1, "mine", List.of());
     daemon.handler(
