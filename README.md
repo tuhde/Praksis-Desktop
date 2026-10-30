@@ -86,3 +86,13 @@ Below 1.0.0 until the first release of Praksis: a minor step may break anything.
 ## License
 
 Apache License 2.0, see [LICENSE](LICENSE). Every source file carries an SPDX header.
+
+## Tests with a robot, and the demonstration
+
+`MailRobotIT` uses [TestFX](https://github.com/TestFX/TestFX) (with JUnit 6, through `testfx-junit5`): every step is a click, a key or a drag of a robot on the real window, with the real daemon of the core and GreenMail as mail server. In the build it runs on a virtual display. To watch it on your own screen, slowly:
+
+```sh
+./mvnw verify -Pvisible -Dit.test=MailRobotIT
+```
+
+The robot moves your mouse while it runs, so leave it alone. Tests that use a robot list `RobotSupport` before `ApplicationExtension`; it hides the windows that other tests left open.
