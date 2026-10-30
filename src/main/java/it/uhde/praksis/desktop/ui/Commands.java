@@ -72,6 +72,12 @@ final class Commands {
   }
 
   static boolean succeeded(Response.Outcome outcome) {
-    return outcome.lines().stream().allMatch(l -> l.outcome().equals("OK"));
+    // a step that was left out because its condition is false is no failure; a rule that is
+    // disabled (SKIPPED without a step) is
+    return outcome.lines().stream()
+        .allMatch(
+            l ->
+                l.outcome().equals("OK")
+                    || (l.outcome().equals("SKIPPED") && l.actionId() != null));
   }
 }
