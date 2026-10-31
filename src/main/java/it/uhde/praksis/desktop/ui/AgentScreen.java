@@ -382,6 +382,9 @@ final class AgentScreen extends Screen {
             if (!s.allowed()) {
               lines.add("     NOT COVERED: " + s.refusal());
             }
+            if (!s.warning().isBlank()) {
+              lines.add("     CHECK: " + s.warning());
+            }
             if (!s.outcome().isBlank()) {
               lines.add("     -> " + s.outcome());
             }

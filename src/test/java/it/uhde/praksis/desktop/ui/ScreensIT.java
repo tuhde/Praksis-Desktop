@@ -703,13 +703,19 @@ class ScreensIT {
       throws Exception {
     var step =
         new Response.PlanStep(
-            "mail.move", Map.of("folder", "Reading", "message", "m1"), "local-write", true, "", "");
+            "mail.move",
+            Map.of("folder", "Reading", "message", "m1"),
+            "local-write",
+            true,
+            "",
+            "",
+            "not in your request or in what was read: message = m1");
     var plan =
         new Response.Plan(
             "1-abc", "2026-10-31T10:00:00Z", "because", "why", "mine", "PROPOSED", List.of(step));
     var refused =
         new Response.PlanStep(
-            "mail.move", Map.of("folder", "Spam"), "local-write", false, "no grant", "");
+            "mail.move", Map.of("folder", "Spam"), "local-write", false, "no grant", "", "");
     var blocked =
         new Response.Plan(
             "2-def", "2026-10-31T10:01:00Z", "other", "", "mine", "PROPOSED", List.of(refused));
@@ -755,7 +761,8 @@ class ScreensIT {
                         a ->
                             a.startsWith("show: Plan 1-abc")
                                 && a.contains("1. mail.move [local-write]")
-                                && a.contains("folder = Reading")));
+                                && a.contains("folder = Reading")
+                                && a.contains("CHECK: not in your request")));
     // the person said yes: only now the daemon is asked to run it
     awaitRequest(daemon, Request.AgentPlanRun.class);
     assertThat(last(Request.AgentPlanRun.class)).isEqualTo(new Request.AgentPlanRun("1-abc"));
