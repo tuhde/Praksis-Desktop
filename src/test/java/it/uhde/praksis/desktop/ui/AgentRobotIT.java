@@ -86,7 +86,8 @@ class AgentRobotIT {
 
         @Override
         public Optional<String> input(String header, String label) {
-          return Optional.empty();
+          asked.add("input: " + header);
+          return Optional.of("what did the rules do this week?");
         }
 
         @Override
@@ -156,15 +157,23 @@ class AgentRobotIT {
     model =
         new FakeModelServer()
             .answering(
-                r ->
-                    r.path().equals("/api/tags")
-                        ? new FakeModelServer.Reply(200, "{\"models\":[]}")
-                        : new FakeModelServer.Reply(
-                            200,
-                            "{\"message\":{\"content\":"
-                                + new com.fasterxml.jackson.databind.ObjectMapper()
-                                    .valueToTree(GOOD)
-                                + "},\"prompt_eval_count\":5,\"eval_count\":5}"));
+                r -> {
+                  if (r.path().equals("/api/tags")) {
+                    return new FakeModelServer.Reply(200, "{\"models\":[]}");
+                  }
+                  String user = r.body().path("messages").get(1).path("content").asText();
+                  String answer =
+                      r.body().has("format")
+                          ? "{\"search_text\":\"\",\"event_type\":null}" // what a question is about
+                          : user.contains("The question:")
+                              ? "Three events were handled." // an answer
+                              : GOOD; // a test file
+                  return new FakeModelServer.Reply(
+                      200,
+                      "{\"message\":{\"content\":"
+                          + new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(answer)
+                          + "},\"prompt_eval_count\":5,\"eval_count\":5}");
+                });
     home = Files.createTempDirectory("pg");
     Path mail = home.resolve("mail");
     for (String d : new String[] {"new", "cur", "tmp"}) {
@@ -208,6 +217,9 @@ class AgentRobotIT {
             "praksis.rules.read",
             "praksis.agent.propose",
             "praksis.notes.save",
+            "praksis.history.summary",
+            "praksis.history.find",
+            "praksis.history.trace",
             "praksis.rules.list",
             "praksis.agent.proposals",
             "praksis.notes.list")) {
@@ -215,8 +227,11 @@ class AgentRobotIT {
           "\n[[grant]]\nid = \"%s\"\nlayer = \"agent\"\ncapability = \"%s\"\n"
               .formatted(capability.replace('.', '-'), capability));
     }
-    policy.append(
-        "\n[[grant]]\nid = \"ask\"\nlayer = \"agent\"\ncapability = \"ai.complete\"\n[grant.args]\nprofile = { one_of = [\"local\"] }\n");
+    for (String capability : List.of("ai.complete", "ai.extract")) {
+      policy.append(
+          "\n[[grant]]\nid = \"%s\"\nlayer = \"agent\"\ncapability = \"%s\"\n[grant.args]\nprofile = { one_of = [\"local\"] }\n"
+              .formatted(capability.replace('.', '-'), capability));
+    }
     Files.writeString(home.resolve("policy.toml"), policy.toString());
     cli("modules", "lock");
     assertThat(cli("modules", "install", ai.toString())).contains("Installed");
@@ -352,6 +367,46 @@ class AgentRobotIT {
           }
         },
         "open the tab Agent");
+    pause(1500);
+  }
+
+  @Test
+  void aPersonAsksWhatPraksisDidAndReadsTheAnswerThenReadsItAgainAsANote(FxRobot robot)
+      throws Exception {
+    pause(1500);
+    clickTab(robot, "Agent");
+    await(
+        "the tab is ready",
+        () -> agentScreen().detail.getText().contains("has not staged anything"));
+
+    clickUntil(
+        robot,
+        "Ask...",
+        () -> asked.stream().anyMatch(a -> a.startsWith("input: Ask what Praksis did")),
+        "ask for the question");
+    // the answer is a dialog with the text the agent left, and what it looked at
+    await(
+        "the answer",
+        () ->
+            asked.stream()
+                .anyMatch(
+                    a ->
+                        a.startsWith(
+                                "show: Answer: what did the rules do this week? / Three events were handled.")
+                            && a.contains(
+                                "What I looked at: the run log, the audit log and the events of the last 168 hours")));
+
+    asked.clear();
+    clickUntil(
+        robot,
+        "Notes...",
+        () -> asked.stream().anyMatch(a -> a.startsWith("pick: ")),
+        "offer the notes");
+    await(
+        "the note again",
+        () ->
+            asked.stream()
+                .anyMatch(a -> a.startsWith("show: Answer: what did the rules do this week?")));
     pause(1500);
   }
 

@@ -634,6 +634,71 @@ class ScreensIT {
   }
 
   @Test
+  void aQuestionIsAskedOfTheAgentAndItsAnswerIsShownAndOldNotesCanBeRead() throws Exception {
+    var note =
+        new Response.NoteList.Note(
+            "n1",
+            "2026-10-31T09:15:00Z",
+            "Answer: because",
+            "It was moved by mail.10-spam.\n\nWhat I looked at: the logs.");
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Staged s -> new Response.StagedList(List.of());
+              case Request.RunCommand run -> new Response.CommandStarted("ev7");
+              case Request.Outcome o ->
+                  new Response.Outcome(
+                      true,
+                      List.of(
+                          new Response.LogLines.Line(
+                              "t", "ev7", "agent.ask", "note", "OK", "praksis.notes.save")));
+              case Request.Notes n -> new Response.NoteList(List.of(note));
+              default -> null;
+            });
+    AgentScreen screen = onFx(() -> new AgentScreen(link));
+    onFx(screen::content);
+    onFx(
+        () -> {
+          screen.refresh();
+          return null;
+        });
+    await("the list", () -> screen.detail.getText().contains("has not staged anything"));
+
+    onFx(
+        () -> {
+          screen.ask.fire();
+          return null;
+        });
+
+    awaitRequest(daemon, Request.RunCommand.class);
+    assertThat(last(Request.RunCommand.class).command()).isEqualTo("agent.ask");
+    assertThat(last(Request.RunCommand.class).args()).isEqualTo(Map.of("question", "because"));
+    await(
+        "the answer",
+        () ->
+            asked.stream()
+                .anyMatch(
+                    a ->
+                        a.startsWith("show: Answer: because")
+                            && a.contains("It was moved by mail.10-spam.")
+                            && a.contains("What I looked at")));
+    assertThat(last(Request.Notes.class)).isEqualTo(new Request.Notes(1));
+
+    // the notes can be read again: choose one by its time and title
+    pickAnswer = Optional.of("x");
+    asked.clear();
+    onFx(
+        () -> {
+          screen.notes.fire();
+          return null;
+        });
+    await(
+        "the choice", () -> asked.stream().anyMatch(a -> a.startsWith("pick: Notes of the agent")));
+    assertThat(asked).anyMatch(a -> a.contains("2026-10-31 09:15  Answer: because"));
+    await("the note", () -> asked.stream().anyMatch(a -> a.startsWith("show: Answer: because")));
+  }
+
+  @Test
   void aButtonOfAViewCanOpenAScreenOfTheProgramByItsName() throws Exception {
     var info = new Response.ViewList.ViewInfo("agent", "Agent", null, 1, "mine", List.of());
     var button =

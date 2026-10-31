@@ -37,6 +37,8 @@ final class AgentScreen extends Screen {
   final Button export = new Button("Export...");
   final Button drop = new Button("Drop...");
   final Button write = new Button("Write tests...");
+  final Button ask = new Button("Ask...");
+  final Button notes = new Button("Notes...");
   private Response.StagedDetail shown;
 
   AgentScreen(Link link) {
@@ -67,13 +69,15 @@ final class AgentScreen extends Screen {
     export.setOnAction(e -> export());
     drop.setOnAction(e -> drop());
     write.setOnAction(e -> writeTests());
+    ask.setOnAction(e -> ask());
+    notes.setOnAction(e -> notes());
     Button reload = new Button("Look again");
     reload.setOnAction(e -> refresh());
 
     SplitPane split = new SplitPane(table, detail);
     split.setOrientation(javafx.geometry.Orientation.VERTICAL);
     split.setDividerPositions(0.35);
-    VBox box = new VBox(8, split, new HBox(8, write, export, drop, reload));
+    VBox box = new VBox(8, split, new HBox(8, ask, notes, write, export, drop, reload));
     VBox.setVgrow(split, Priority.ALWAYS);
     return framed(box);
   }
@@ -245,6 +249,68 @@ final class AgentScreen extends Screen {
                         why -> failed("agent.write-tests: " + why));
                   });
         });
+  }
+
+  /**
+   * Asks the daemon's agent a question about what Praksis did: the person types it, the command
+   * {@code agent.ask} finds what it needs in the logs and has a model answer, and the answer, which
+   * the agent leaves as a note, is shown when the command is done.
+   */
+  private void ask() {
+    Prompts.current()
+        .input("Ask what Praksis did", "For example: why was the mail from Anna moved?")
+        .map(String::strip)
+        .filter(q -> !q.isEmpty())
+        .ifPresent(
+            question -> {
+              said("Looking it up (this takes a while)...");
+              Commands.run(
+                  link(),
+                  "agent.ask",
+                  Map.<String, Object>of("question", question),
+                  outcome -> {
+                    if (!Commands.succeeded(outcome)) {
+                      failed("agent.ask: " + String.join("; ", Commands.lines(outcome)));
+                      return;
+                    }
+                    clear();
+                    ask(
+                        new Request.Notes(1),
+                        Response.NoteList.class,
+                        list -> {
+                          if (list.items().isEmpty()) {
+                            failed("The agent left no answer.");
+                          } else {
+                            showNote(list.items().get(0));
+                          }
+                        });
+                  },
+                  why -> failed("agent.ask: " + why));
+            });
+  }
+
+  /** The notes that the agent left: choose one to read. */
+  private void notes() {
+    ask(
+        new Request.Notes(30),
+        Response.NoteList.class,
+        list -> {
+          if (list.items().isEmpty()) {
+            said("The agent has left no notes yet.");
+            return;
+          }
+          List<String> titles =
+              list.items().stream()
+                  .map(n -> n.at().replace('T', ' ').substring(0, 16) + "  " + n.title())
+                  .toList();
+          Prompts.current()
+              .pick("Notes of the agent", "Note:", titles)
+              .ifPresent(picked -> showNote(list.items().get(titles.indexOf(picked))));
+        });
+  }
+
+  private void showNote(Response.NoteList.Note note) {
+    show(note.title(), note.text().lines().toList());
   }
 
   private void drop() {
