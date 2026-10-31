@@ -39,6 +39,8 @@ final class AgentScreen extends Screen {
   final Button write = new Button("Write tests...");
   final Button ask = new Button("Ask...");
   final Button notes = new Button("Notes...");
+  final Button plan = new Button("Plan...");
+  final Button plans = new Button("Plans...");
   private Response.StagedDetail shown;
 
   AgentScreen(Link link) {
@@ -71,13 +73,16 @@ final class AgentScreen extends Screen {
     write.setOnAction(e -> writeTests());
     ask.setOnAction(e -> ask());
     notes.setOnAction(e -> notes());
+    plan.setOnAction(e -> plan());
+    plans.setOnAction(e -> plans());
     Button reload = new Button("Look again");
     reload.setOnAction(e -> refresh());
 
     SplitPane split = new SplitPane(table, detail);
     split.setOrientation(javafx.geometry.Orientation.VERTICAL);
     split.setDividerPositions(0.35);
-    VBox box = new VBox(8, split, new HBox(8, ask, notes, write, export, drop, reload));
+    VBox box =
+        new VBox(8, split, new HBox(8, ask, plan, plans, notes, write, export, drop, reload));
     VBox.setVgrow(split, Priority.ALWAYS);
     return framed(box);
   }
@@ -287,6 +292,135 @@ final class AgentScreen extends Screen {
                   },
                   why -> failed("agent.ask: " + why));
             });
+  }
+
+  /**
+   * Asks the agent for a plan: the person says in words what should be done, the command {@code
+   * agent.plan} has a model turn it into literal calls, and the plan is shown, step by step, with
+   * what the grants say about each. Nothing has happened until the person approves it.
+   */
+  private void plan() {
+    Prompts.current()
+        .input("Plan what to do", "For example: move everything from the newsletter to Reading")
+        .map(String::strip)
+        .filter(r -> !r.isEmpty())
+        .ifPresent(
+            request -> {
+              said("The agent is making a plan (this takes a while)...");
+              Commands.run(
+                  link(),
+                  "agent.plan",
+                  Map.<String, Object>of("request", request),
+                  outcome -> {
+                    if (!Commands.succeeded(outcome)) {
+                      failed("agent.plan: " + String.join("; ", Commands.lines(outcome)));
+                      return;
+                    }
+                    clear();
+                    ask(
+                        new Request.AgentPlans(),
+                        Response.PlanList.class,
+                        list ->
+                            list.items().stream()
+                                .filter(p -> p.status().equals("PROPOSED"))
+                                .filter(p -> p.request().equals(request))
+                                .findFirst()
+                                .ifPresentOrElse(
+                                    p -> reviewPlan(p.id()),
+                                    () -> failed("The agent made no plan for this request.")));
+                  },
+                  why -> failed("agent.plan: " + why));
+            });
+  }
+
+  /** The plans that were made, newest first: choose one to look at (and approve, if it waits). */
+  private void plans() {
+    ask(
+        new Request.AgentPlans(),
+        Response.PlanList.class,
+        list -> {
+          if (list.items().isEmpty()) {
+            said("There are no plans.");
+            return;
+          }
+          List<String> titles =
+              list.items().stream()
+                  .map(
+                      p ->
+                          p.created().replace('T', ' ').substring(0, 16)
+                              + "  "
+                              + p.status()
+                              + "  "
+                              + p.request())
+                  .toList();
+          Prompts.current()
+              .pick("Plans of the agent", "Plan:", titles)
+              .ifPresent(picked -> reviewPlan(list.items().get(titles.indexOf(picked)).id()));
+        });
+  }
+
+  /** Shows one plan with every step; a plan that waits and is covered can be run from here. */
+  private void reviewPlan(String id) {
+    ask(
+        new Request.AgentPlanShow(id),
+        Response.PlanDetail.class,
+        detail -> {
+          Response.Plan p = detail.plan();
+          List<String> lines = new ArrayList<>();
+          lines.add("You asked: " + p.request());
+          if (!p.reason().isBlank()) {
+            lines.add(p.reason());
+          }
+          lines.add(
+              "Status: " + p.status() + ". The steps run under the grants of layer " + p.layer());
+          lines.add("");
+          int n = 0;
+          for (Response.PlanStep s : p.steps()) {
+            n++;
+            lines.add(n + ". " + s.capability() + " [" + s.effect() + "]");
+            s.args().forEach((k, v) -> lines.add("     " + k + " = " + v));
+            if (!s.allowed()) {
+              lines.add("     NOT COVERED: " + s.refusal());
+            }
+            if (!s.outcome().isBlank()) {
+              lines.add("     -> " + s.outcome());
+            }
+          }
+          if (!detail.runnable()) {
+            lines.add("");
+            lines.add("It cannot be run: " + detail.why());
+          }
+          show("Plan " + p.id(), lines);
+          if (!detail.runnable()) {
+            return;
+          }
+          confirm(
+              "Run this plan?",
+              p.steps().size()
+                  + " step(s), exactly as shown. Each is checked again before the first one runs.",
+              () -> runPlan(p.id()));
+        });
+  }
+
+  private void runPlan(String id) {
+    said("Running the plan...");
+    ask(
+        new Request.AgentPlanRun(id),
+        Response.PlanDetail.class,
+        done -> {
+          Response.Plan p = done.plan();
+          if (p.status().equals("DONE")) {
+            said("The plan is done: " + p.steps().size() + " step(s).");
+          } else {
+            failed(
+                "The plan stopped: "
+                    + p.steps().stream()
+                        .map(Response.PlanStep::outcome)
+                        .filter(o -> !o.isBlank())
+                        .reduce((a, b) -> b)
+                        .orElse(p.status()));
+          }
+        });
   }
 
   /** The notes that the agent left: choose one to read. */

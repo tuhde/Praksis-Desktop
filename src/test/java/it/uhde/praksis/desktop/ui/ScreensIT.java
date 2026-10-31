@@ -699,6 +699,93 @@ class ScreensIT {
   }
 
   @Test
+  void aPlanIsShownStepByStepAndOnlyRunWhenThePersonApprovesAndEveryStepIsCovered()
+      throws Exception {
+    var step =
+        new Response.PlanStep(
+            "mail.move", Map.of("folder", "Reading", "message", "m1"), "local-write", true, "", "");
+    var plan =
+        new Response.Plan(
+            "1-abc", "2026-10-31T10:00:00Z", "because", "why", "mine", "PROPOSED", List.of(step));
+    var refused =
+        new Response.PlanStep(
+            "mail.move", Map.of("folder", "Spam"), "local-write", false, "no grant", "");
+    var blocked =
+        new Response.Plan(
+            "2-def", "2026-10-31T10:01:00Z", "other", "", "mine", "PROPOSED", List.of(refused));
+    var done =
+        new Response.Plan("1-abc", plan.created(), "because", "why", "mine", "DONE", List.of(step));
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Staged s -> new Response.StagedList(List.of());
+              case Request.RunCommand run -> new Response.CommandStarted("ev8");
+              case Request.Outcome o ->
+                  new Response.Outcome(
+                      true,
+                      List.of(
+                          new Response.LogLines.Line(
+                              "t", "ev8", "agent.plan", "propose", "OK", "praksis.plan.propose")));
+              case Request.AgentPlans p -> new Response.PlanList(List.of(blocked, plan));
+              case Request.AgentPlanShow s ->
+                  s.id().equals("1-abc")
+                      ? new Response.PlanDetail(plan, true, "")
+                      : new Response.PlanDetail(blocked, false, "step 1 is not covered: no grant");
+              case Request.AgentPlanRun run -> new Response.PlanDetail(done, false, "");
+              default -> null;
+            });
+    AgentScreen screen = onFx(() -> new AgentScreen(link));
+    onFx(screen::content);
+
+    // asking for a plan starts the command, then shows the plan that was made for the request
+    onFx(
+        () -> {
+          screen.plan.fire();
+          return null;
+        });
+    awaitRequest(daemon, Request.RunCommand.class);
+    assertThat(last(Request.RunCommand.class).command()).isEqualTo("agent.plan");
+    assertThat(last(Request.RunCommand.class).args()).isEqualTo(Map.of("request", "because"));
+    await(
+        "the plan and the question",
+        () ->
+            asked.stream().anyMatch(a -> a.startsWith("confirm: Run this plan?"))
+                && asked.stream()
+                    .anyMatch(
+                        a ->
+                            a.startsWith("show: Plan 1-abc")
+                                && a.contains("1. mail.move [local-write]")
+                                && a.contains("folder = Reading")));
+    // the person said yes: only now the daemon is asked to run it
+    awaitRequest(daemon, Request.AgentPlanRun.class);
+    assertThat(last(Request.AgentPlanRun.class)).isEqualTo(new Request.AgentPlanRun("1-abc"));
+
+    // a plan with a step that no grant covers is shown with the reason and not offered for running
+    asked.clear();
+    pickAnswer = Optional.of("x");
+    onFx(
+        () -> {
+          screen.plans.fire();
+          return null;
+        });
+    await(
+        "the choice", () -> asked.stream().anyMatch(a -> a.startsWith("pick: Plans of the agent")));
+    assertThat(asked)
+        .anyMatch(a -> a.contains("PROPOSED  because") && a.contains("PROPOSED  other"));
+    await(
+        "the plan with the reason",
+        () ->
+            asked.stream()
+                .anyMatch(
+                    a ->
+                        a.startsWith("show: Plan 2-def")
+                            && a.contains("NOT COVERED: no grant")
+                            && a.contains("It cannot be run: step 1 is not covered")));
+    Thread.sleep(300);
+    assertThat(asked).noneMatch(a -> a.startsWith("confirm: Run this plan?"));
+  }
+
+  @Test
   void aButtonOfAViewCanOpenAScreenOfTheProgramByItsName() throws Exception {
     var info = new Response.ViewList.ViewInfo("agent", "Agent", null, 1, "mine", List.of());
     var button =
