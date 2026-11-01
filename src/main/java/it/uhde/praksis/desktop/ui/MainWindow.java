@@ -133,6 +133,7 @@ final class MainWindow {
             new GrantsScreen(link),
             new LogScreen(link),
             new CommandsScreen(link),
+            new EntitiesScreen(link),
             new AgentScreen(link),
             new HelpScreen(link),
             new ViewsScreen(link),
