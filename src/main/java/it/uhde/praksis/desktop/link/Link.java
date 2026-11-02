@@ -44,6 +44,7 @@ public final class Link implements AutoCloseable {
   }
 
   private final Path socket;
+  private volatile String identity;
   private final int waitMillis;
   private final List<Duration> pauses;
   private final Duration incompatiblePause;
@@ -63,6 +64,16 @@ public final class Link implements AutoCloseable {
     this.waitMillis = waitMillis;
     this.pauses = List.copyOf(pauses);
     this.incompatiblePause = pauses.get(pauses.size() - 1).multipliedBy(6);
+  }
+
+  /** The name of the identity this link is for, or null if the daemon is not one of several. */
+  public String identity() {
+    return identity;
+  }
+
+  /** Names the identity, so that what is asked of the person says which one it concerns. */
+  public void identity(String name) {
+    this.identity = name;
   }
 
   /** A connection with the usual pauses: 0.5 s, 1 s, 2 s, 5 s. */

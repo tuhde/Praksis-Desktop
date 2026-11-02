@@ -17,7 +17,8 @@ import javafx.application.Application;
  * (exit code 0 if it answers and speaks this program's protocol, 3 if nothing answers, 4 if it
  * speaks another protocol). {@code --home <dir>} says where the Praksis home is. {@code
  * --install-desktop-entry} puts the program into the menu of the desktop (and {@code
- * --uninstall-desktop-entry} takes it out again).
+ * --uninstall-desktop-entry} takes it out again). Without {@code --home} the identities of {@code
+ * identities.toml} are shown; {@code --identity <name>} opens one of them.
  */
 public final class Main {
   private Main() {}
@@ -25,6 +26,8 @@ public final class Main {
   public static void main(String[] args) {
     String home = null;
     String tab = null;
+    String identity = null;
+    String identities = null;
     String dataHome = null;
     String entry = null;
     boolean check = false;
@@ -34,11 +37,13 @@ public final class Main {
         case "--home" -> {
           if (i + 1 >= args.length) {
             System.err.println(
-                "usage: praksis-desktop [--home <dir>] [--tab <n>] [--check] [--version]\n       praksis-desktop --install-desktop-entry | --uninstall-desktop-entry [--data-home <dir>]");
+                "usage: praksis-desktop [--home <dir> | --identity <name>] [--tab <n>] [--check] [--version]\n       praksis-desktop --install-desktop-entry | --uninstall-desktop-entry [--data-home <dir>]");
             System.exit(2);
           }
           home = args[++i];
         }
+        case "--identity" -> identity = i + 1 < args.length ? args[++i] : null;
+        case "--identities" -> identities = i + 1 < args.length ? args[++i] : null;
         case "--install-desktop-entry" -> entry = "install";
         case "--uninstall-desktop-entry" -> entry = "uninstall";
         case "--data-home" -> dataHome = i + 1 < args.length ? args[++i] : null;
@@ -49,7 +54,7 @@ public final class Main {
         }
         default -> {
           System.err.println(
-              "usage: praksis-desktop [--home <dir>] [--tab <n>] [--check] [--version]\n       praksis-desktop --install-desktop-entry | --uninstall-desktop-entry [--data-home <dir>]");
+              "usage: praksis-desktop [--home <dir> | --identity <name>] [--tab <n>] [--check] [--version]\n       praksis-desktop --install-desktop-entry | --uninstall-desktop-entry [--data-home <dir>]");
           System.exit(2);
         }
       }
@@ -66,6 +71,12 @@ public final class Main {
     }
     if (tab != null) {
       named.add("--tab=" + tab);
+    }
+    if (identity != null) {
+      named.add("--identity=" + identity);
+    }
+    if (identities != null) {
+      named.add("--identities=" + identities);
     }
     Application.launch(App.class, named.toArray(String[]::new));
   }

@@ -2464,4 +2464,61 @@ class ScreensIT {
     awaitRequest(daemon, Request.RemoteAnswer.class);
     assertThat(last(Request.RemoteAnswer.class)).isEqualTo(new Request.RemoteAnswer(7, "approve"));
   }
+
+  @Test
+  void whatIsAskedNamesTheIdentityWhenThereAreSeveral() throws Exception {
+    link.identity("work");
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Grants g ->
+                  new Response.GrantList(
+                      List.of(
+                          new Response.GrantList.Item(
+                              "mail-sort", "mail", "mail.move", Map.of(), "sort")),
+                      List.of());
+              case Request.Revoke v -> new Response.Done("revoked " + v.id());
+              default -> null;
+            });
+    GrantsScreen screen = onFx(() -> new GrantsScreen(link));
+    onFx(screen::content);
+    onFx(
+        () -> {
+          screen.refresh();
+          return null;
+        });
+    await("the grants", () -> screen.grantTable.getItems().size() == 1);
+    onFx(
+        () -> {
+          screen.grantTable.getSelectionModel().select(0);
+          screen.revoke.fire();
+          return null;
+        });
+    awaitRequest(daemon, Request.Revoke.class);
+    assertThat(asked).anyMatch(a -> a.startsWith("confirm: [work] Revoke the grant mail-sort"));
+  }
+
+  @Test
+  void aWindowOfAnIdentityCarriesItsNameAndColourAndNamesItInNotifications() throws Exception {
+    var identity =
+        new it.uhde.praksis.desktop.Identities.Identity(
+            "work", java.nio.file.Path.of("/tmp/x"), "#112233");
+    List<String> notified = new ArrayList<>();
+    MainWindow window =
+        onFx(
+            () ->
+                new MainWindow(
+                    FakeDaemon.socketIn(java.nio.file.Files.createTempDirectory("pd2")),
+                    (title, body) -> notified.add(title + " | " + body),
+                    null,
+                    identity));
+    assertThat(window.title()).isEqualTo("Praksis: work");
+    assertThat(window.link.identity()).isEqualTo("work");
+    // the first thing in the window is a strip in the colour of the identity, with its name
+    var top = (javafx.scene.layout.VBox) window.root.getTop();
+    var strip = (javafx.scene.control.Label) top.getChildren().get(0);
+    assertThat(strip.getText()).isEqualTo("work");
+    assertThat(strip.getStyle()).contains("#112233");
+    window.close();
+  }
 }

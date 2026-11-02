@@ -47,6 +47,58 @@ interface Prompts {
     return Optional.empty();
   }
 
+  /**
+   * The prompts with the identity in front of every header, so that a confirmation says which of
+   * several daemons it concerns.
+   */
+  static Prompts labelled(Prompts inner, String identity) {
+    if (identity == null) {
+      return inner;
+    }
+    String tag = "[" + identity + "] ";
+    return new Prompts() {
+      @Override
+      public boolean confirm(String header, String text) {
+        return inner.confirm(tag + header, text);
+      }
+
+      @Override
+      public Optional<String> input(String header, String label) {
+        return inner.input(tag + header, label);
+      }
+
+      @Override
+      public void show(String header, List<String> lines) {
+        inner.show(tag + header, lines);
+      }
+
+      @Override
+      public int choose(String header, String text, List<String> options) {
+        return inner.choose(tag + header, text, options);
+      }
+
+      @Override
+      public List<java.nio.file.Path> chooseFiles(String header) {
+        return inner.chooseFiles(tag + header);
+      }
+
+      @Override
+      public Optional<String> pick(String header, String label, List<String> options) {
+        return inner.pick(tag + header, label, options);
+      }
+
+      @Override
+      public Optional<java.nio.file.Path> chooseDirectory(String header) {
+        return inner.chooseDirectory(tag + header);
+      }
+
+      @Override
+      public Optional<java.nio.file.Path> saveAs(String header, String suggestedName) {
+        return inner.saveAs(tag + header, suggestedName);
+      }
+    };
+  }
+
   /** The prompts in use. */
   static Prompts current() {
     return Holder.current;

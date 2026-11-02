@@ -128,21 +128,26 @@ abstract class Screen {
     message.setText("");
   }
 
+  /** The prompts, naming the identity if the daemon is one of several. */
+  final Prompts prompts() {
+    return Prompts.labelled(Prompts.current(), link.identity());
+  }
+
   /** Asks the person to confirm; runs the action on yes. */
   final void confirm(String header, String text, Runnable onYes) {
-    if (Prompts.current().confirm(header, text)) {
+    if (prompts().confirm(header, text)) {
       onYes.run();
     }
   }
 
   /** Asks for a line of text. */
   final Optional<String> input(String header, String label) {
-    return Prompts.current().input(header, label);
+    return prompts().input(header, label);
   }
 
   /** Shows text the person may read and copy. */
   final void show(String header, List<String> lines) {
-    Prompts.current().show(header, lines);
+    prompts().show(header, lines);
   }
 
   /** A read-only text area in monospace, for details. */

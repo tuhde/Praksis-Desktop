@@ -655,8 +655,7 @@ final class EntitiesScreen extends Screen {
         Response.EntityItem.class,
         item -> {
           Object value = item.revealed() == null ? null : item.revealed().get(f.name());
-          Prompts.current()
-              .show(f.name(), List.of(value == null ? "(no value)" : String.valueOf(value)));
+          prompts().show(f.name(), List.of(value == null ? "(no value)" : String.valueOf(value)));
         });
   }
 }

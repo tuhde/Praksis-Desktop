@@ -338,7 +338,7 @@ final class ViewsScreen extends Screen implements ViewRenderer.Host {
           status.setText("");
           java.nio.file.Path temporary = java.nio.file.Path.of(fetched.path());
           java.util.Optional<java.nio.file.Path> target =
-              Prompts.current().saveAs("Save " + fetched.name(), fetched.name());
+              prompts().saveAs("Save " + fetched.name(), fetched.name());
           if (target.isEmpty()) {
             discard(temporary);
             return;

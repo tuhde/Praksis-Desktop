@@ -178,7 +178,7 @@ final class RequestsScreen extends Screen {
       return;
     }
     int choice =
-        Prompts.current()
+        prompts()
             .choose(
                 "Allow always",
                 "A grant will be added for "

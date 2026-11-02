@@ -56,6 +56,12 @@ The home directory is `--home`, else `$PRAKSIS_HOME`, else `~/.praksis`; the dae
 `<home>/praksis.sock`. The window connects by itself, and again when the daemon is restarted. A
 daemon that speaks another protocol version is reported and not used.
 
+Several identities (one daemon per role of yours): list them in
+`~/.config/praksis-desktop/identities.toml` (`[[identity]]` with `name`, and optionally `home` and
+`colour`). Without `--home` the program then shows a list to pick from, or opens one at once with
+`--identity <name>`; each identity gets its own window, colour and connection. See the page "Other
+daemons" of the core documentation.
+
 From the sources, without building the image:
 
 ```

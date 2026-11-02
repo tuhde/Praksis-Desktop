@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package it.uhde.praksis.desktop.ui;
 
+import it.uhde.praksis.desktop.Identities;
 import it.uhde.praksis.desktop.link.Approvals;
 import it.uhde.praksis.desktop.link.Link;
 import it.uhde.praksis.desktop.link.Notifier;
@@ -35,10 +36,26 @@ final class MainWindow {
   List<Screen> screens = List.of();
   TabPane tabs;
   private boolean proposalsLoaded;
+  private final Identities.Identity identity;
 
   /** The window of the daemon at this socket; the connection starts with {@link #start}. */
   MainWindow(Path socket, Notifier notifier, String first) {
+    this(socket, notifier, first, null);
+  }
+
+  /**
+   * The window of one identity: its name and colour are on top of the window, in its title, in
+   * every confirmation and in every notification, so that nothing is approved or sent as the wrong
+   * one.
+   */
+  MainWindow(Path socket, Notifier notifier, String first, Identities.Identity identity) {
     this.link = Link.to(socket);
+    this.identity = identity;
+    if (identity != null) {
+      link.identity(identity.name());
+      Notifier plain = notifier;
+      notifier = (title, body) -> plain.notify(title + " (" + identity.name() + ")", body);
+    }
     this.root = root(socket, first);
     link.addListener(
         new Link.Listener() {
@@ -81,6 +98,11 @@ final class MainWindow {
         });
     link.addListener(
         new Approvals(link, notifier, waiting -> Platform.runLater(() -> model.requests(waiting))));
+  }
+
+  /** The title for the stage. */
+  String title() {
+    return identity == null ? "Praksis" : "Praksis: " + identity.name();
   }
 
   /** The scene to put into a stage. */
@@ -177,7 +199,17 @@ final class MainWindow {
       tabs.getSelectionModel().select(Integer.parseInt(first));
     }
     BorderPane root = new BorderPane();
-    root.setTop(new VBox(bar, banner));
+    VBox top = new VBox(bar, banner);
+    if (identity != null) {
+      Label who = new Label(identity.name());
+      who.setStyle(
+          "-fx-background-color: "
+              + identity.colour()
+              + "; -fx-text-fill: white; -fx-font-weight: bold; -fx-padding: 4 12 4 12;");
+      who.setMaxWidth(Double.MAX_VALUE);
+      top.getChildren().add(0, who);
+    }
+    root.setTop(top);
     root.setCenter(tabs);
     return root;
   }

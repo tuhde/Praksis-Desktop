@@ -180,7 +180,7 @@ final class AgentScreen extends Screen {
       return;
     }
     java.util.Optional<Path> directory =
-        Prompts.current().chooseDirectory("Your checkout of the layer " + d.change().layer());
+        prompts().chooseDirectory("Your checkout of the layer " + d.change().layer());
     if (directory.isEmpty()) {
       return;
     }
@@ -230,7 +230,7 @@ final class AgentScreen extends Screen {
           }
           List<String> names =
               rules.items().stream().map(r -> r.id() + "  (" + r.layer() + ")").toList();
-          Prompts.current()
+          prompts()
               .pick("Write tests for a rule", "Rule without a test:", names)
               .ifPresent(
                   picked -> {
@@ -262,7 +262,7 @@ final class AgentScreen extends Screen {
    * the agent leaves as a note, is shown when the command is done.
    */
   private void ask() {
-    Prompts.current()
+    prompts()
         .input("Ask what Praksis did", "For example: why was the mail from Anna moved?")
         .map(String::strip)
         .filter(q -> !q.isEmpty())
@@ -300,7 +300,7 @@ final class AgentScreen extends Screen {
    * what the grants say about each. Nothing has happened until the person approves it.
    */
   private void plan() {
-    Prompts.current()
+    prompts()
         .input("Plan what to do", "For example: move everything from the newsletter to Reading")
         .map(String::strip)
         .filter(r -> !r.isEmpty())
@@ -353,7 +353,7 @@ final class AgentScreen extends Screen {
                               + "  "
                               + p.request())
                   .toList();
-          Prompts.current()
+          prompts()
               .pick("Plans of the agent", "Plan:", titles)
               .ifPresent(picked -> reviewPlan(list.items().get(titles.indexOf(picked)).id()));
         });
@@ -440,7 +440,7 @@ final class AgentScreen extends Screen {
               list.items().stream()
                   .map(n -> n.at().replace('T', ' ').substring(0, 16) + "  " + n.title())
                   .toList();
-          Prompts.current()
+          prompts()
               .pick("Notes of the agent", "Note:", titles)
               .ifPresent(picked -> showNote(list.items().get(titles.indexOf(picked))));
         });
