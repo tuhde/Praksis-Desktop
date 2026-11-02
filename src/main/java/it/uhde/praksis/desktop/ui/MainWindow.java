@@ -134,6 +134,7 @@ final class MainWindow {
             new LogScreen(link),
             new CommandsScreen(link),
             new EntitiesScreen(link),
+            new PeersScreen(link),
             new AgentScreen(link),
             new HelpScreen(link),
             new ViewsScreen(link),

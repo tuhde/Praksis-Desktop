@@ -2366,4 +2366,102 @@ class ScreensIT {
       }
     }
   }
+
+  @Test
+  void thePeersTabShowsWhatCannotBeUsedAndPinsAndAnswersOnConfirmation() throws Exception {
+    var entries =
+        List.of(
+            new Response.PeerOverview.Entry(
+                "capability", "acme/entity.read", "READ_ONLY", "ok", null),
+            new Response.PeerOverview.Entry(
+                "capability", "acme/entity.delete", "DESTRUCTIVE", "not accepted", "approve it"),
+            new Response.PeerOverview.Entry("set", "acme/finance", "Finance", "ok", null),
+            new Response.PeerOverview.Entry(
+                "pin", "acme/finance", "invoice", "changed", "adds [salary], removes []"));
+    var peer =
+        new Response.PeerOverview.PeerInfo(
+            "acme",
+            "1234-5678",
+            "/run/acme.sock",
+            false,
+            "unreachable",
+            "2026-11-02T10:00:00Z",
+            "2026-11-02T09:00:00Z",
+            true,
+            entries);
+    var open =
+        new Response.RemoteRequestList.Item(
+            7,
+            "2026-11-02T09:00:00Z",
+            "acme",
+            "capability",
+            "capability:entity.delete",
+            "PENDING",
+            Map.of("effect", "DESTRUCTIVE"));
+    daemon.handler(
+        r ->
+            switch (r) {
+              case Request.Peers p -> new Response.PeerOverview("aaaa-bbbb", List.of(peer));
+              case Request.RemoteRequests q -> new Response.RemoteRequestList(List.of(open));
+              case Request.PinSet p -> new Response.Done("pinned");
+              case Request.RemoteAnswer a -> new Response.Done("answered");
+              default -> null;
+            });
+    PeersScreen screen = onFx(() -> new PeersScreen(link));
+    onFx(screen::content);
+    onFx(
+        () -> {
+          screen.refresh();
+          return null;
+        });
+    await("the peer", () -> screen.peerTable.getItems().size() == 1);
+    await("the request", () -> screen.requestTable.getItems().size() == 1);
+    onFx(
+        () -> {
+          screen.peerTable.getSelectionModel().select(0);
+          return null;
+        });
+    assertThat(onFx(() -> screen.entryTable.getItems().size())).isEqualTo(4);
+    assertThat(onFx(() -> screen.pin.isDisable())).isTrue();
+
+    // the set can be pinned
+    onFx(
+        () -> {
+          screen.entryTable.getSelectionModel().select(2);
+          screen.pin.fire();
+          return null;
+        });
+    awaitRequest(daemon, Request.PinSet.class);
+    assertThat(last(Request.PinSet.class)).isEqualTo(new Request.PinSet("acme", "finance", "pin"));
+    assertThat(asked).anyMatch(a -> a.startsWith("confirm: Pin acme/finance?"));
+
+    // a pin that the peer's set has left can be accepted, not pinned again
+    onFx(
+        () -> {
+          screen.entryTable.getSelectionModel().select(3);
+          return null;
+        });
+    assertThat(onFx(() -> screen.accept.isDisable())).isFalse();
+    assertThat(onFx(() -> screen.pin.isDisable())).isTrue();
+    onFx(
+        () -> {
+          screen.accept.fire();
+          return null;
+        });
+    await(
+        "the accept",
+        () ->
+            daemon.received().stream()
+                .anyMatch(q -> q.equals(new Request.PinSet("acme", "finance", "accept"))));
+
+    // a request is approved
+    onFx(
+        () -> {
+          screen.requestTable.getSelectionModel().select(0);
+          screen.approve.fire();
+          return null;
+        });
+    awaitRequest(daemon, Request.RemoteAnswer.class);
+    assertThat(last(Request.RemoteAnswer.class)).isEqualTo(new Request.RemoteAnswer(7, "approve"));
+  }
 }
