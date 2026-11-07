@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package it.uhde.praksis.desktop.ui;
 
+import it.uhde.praksis.desktop.ClaudeConfig;
+import it.uhde.praksis.desktop.EngineLoader;
 import it.uhde.praksis.desktop.Identities;
 import it.uhde.praksis.desktop.link.Approvals;
 import it.uhde.praksis.desktop.link.Link;
@@ -37,6 +39,7 @@ final class MainWindow {
   TabPane tabs;
   private boolean proposalsLoaded;
   private final Identities.Identity identity;
+  private ClaudeTab claude;
 
   /** The window of the daemon at this socket; the connection starts with {@link #start}. */
   MainWindow(Path socket, Notifier notifier, String first) {
@@ -115,8 +118,11 @@ final class MainWindow {
     link.start();
   }
 
-  /** Closes the connection. */
+  /** Closes the connection (and the conversation with a model, if one was started). */
   void close() {
+    if (claude != null) {
+      claude.close();
+    }
     link.close();
   }
 
@@ -180,6 +186,9 @@ final class MainWindow {
             });
       }
       tabs.getTabs().add(tab);
+      if (screen instanceof AgentScreen) {
+        claudeTab().ifPresent(c -> tabs.getTabs().add(c.tab()));
+      }
     }
 
     // a view can ask for a screen by its name (the title of its tab)
@@ -212,6 +221,42 @@ final class MainWindow {
     root.setTop(top);
     root.setCenter(tabs);
     return root;
+  }
+
+  /**
+   * The tab for the conversation with a model, if the person has configured it: a file {@code
+   * claude.toml} (or {@code claude-NAME.toml}) next to {@code identities.toml}. The engine is a jar
+   * of its own that is loaded when the tab is first chosen.
+   */
+  private java.util.Optional<ClaudeTab> claudeTab() {
+    java.nio.file.Path directory = Identities.file().getParent();
+    String name = identity == null ? null : identity.name();
+    java.util.Optional<java.nio.file.Path> file = ClaudeConfig.find(directory, name);
+    if (file.isEmpty()) {
+      return java.util.Optional.empty();
+    }
+    claude =
+        new ClaudeTab(
+            name,
+            listener -> {
+              java.nio.file.Path jar;
+              try {
+                jar =
+                    ClaudeConfig.engineJar(
+                            file.get(), java.nio.file.Path.of(System.getProperty("user.home")))
+                        .orElseThrow(
+                            () ->
+                                new it.uhde.praksis.shell.api.EngineException(
+                                    "there is no engine: install it with './mvnw install' in"
+                                        + " Praksis-Shell, or name it with engine = ... in "
+                                        + file.get()));
+              } catch (IOException e) {
+                throw new it.uhde.praksis.shell.api.EngineException(
+                    "cannot read " + file.get() + ": " + e.getMessage(), e);
+              }
+              return EngineLoader.provider(jar).open(file.get(), System::getenv, listener);
+            });
+    return java.util.Optional.of(claude);
   }
 
   private GridPane overview() {

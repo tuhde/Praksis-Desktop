@@ -74,6 +74,28 @@ From the sources, without building the image:
 `--check` exits with 0 if a daemon answers and speaks this program's protocol, 3 if none answers and
 4 if it speaks another protocol.
 
+## The Claude tab
+
+With a file `~/.config/praksis-desktop/claude.toml` (or `claude-<identity>.toml` for one identity)
+the window has a tab **Claude**: a conversation with a model that works with Praksis through the MCP
+server, and has no rights of its own. The file is the `shell.toml` of the
+[Claude Shell](https://github.com/tuhde/Praksis-Shell) (the model, the MCP server with the address
+of the web door and the name of the variable that holds the token, the limits) plus one line only
+this program reads, `engine = "/path/praksis-shell-engine.jar"`; without it the newest
+`praksis-shell-engine` that `./mvnw install` put into `~/.m2` is used. Without the file there is no
+tab, and no model code is loaded.
+
+The engine is a jar of its own, loaded in a class loader of its own when the tab is first chosen;
+only the small `praksis-shell-api` is a dependency of this program. The tab shows the model's text as
+it arrives (as plain text, never markup), a line for each tool call and its result, and the tokens
+of the session. A tool that may change something asks you in a dialog that names the call and the
+identity. A model in the cloud gets nothing until you press **Allow for this session**. The token and
+the API key come from the environment of the program, never from the file. See the page "Talking to
+Claude in the terminal" of the core documentation for the file.
+
+Not in the first version: links from a remark of Claude to the tabs where you decide (Approvals,
+Agent), which stay the place for every approval.
+
 ## Menu entry (Linux)
 
 ```

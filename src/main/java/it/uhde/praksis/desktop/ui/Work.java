@@ -24,7 +24,9 @@ final class Work {
           try {
             T result = job.call();
             Platform.runLater(() -> done.accept(result));
-          } catch (Exception e) {
+          } catch (Exception | LinkageError | java.util.ServiceConfigurationError e) {
+            // a class that cannot be linked (an engine loaded from a jar that does not fit) must
+            // end as a message, not as a thread that dies and leaves the screen waiting
             String why = e.getMessage() == null ? e.toString() : e.getMessage();
             Platform.runLater(() -> failed.accept(why));
           }

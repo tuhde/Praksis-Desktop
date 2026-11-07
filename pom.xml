@@ -35,6 +35,10 @@
     <!-- Praksis itself: the protocol is installed from the core with './mvnw install' until the
          artifacts are published. -->
     <praksis.version>0.1.0-SNAPSHOT</praksis.version>
+    <!-- the contract with the engine of the Claude Shell (JDK types only); the engine itself is a
+         jar that is loaded when the person has configured it, installed from Praksis-Shell with
+         './mvnw install' -->
+    <shell.version>0.1.0-SNAPSHOT</shell.version>
     <javafx.version>25.0.1</javafx.version>
     <junit.version>6.1.3</junit.version>
     <assertj.version>3.27.7</assertj.version>
@@ -70,6 +74,11 @@
       <groupId>it.uhde</groupId>
       <artifactId>praksis-protocol</artifactId>
       <version>${praksis.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>it.uhde</groupId>
+      <artifactId>praksis-shell-api</artifactId>
+      <version>${shell.version}</version>
     </dependency>
     <dependency>
       <groupId>org.openjfx</groupId>
@@ -226,6 +235,10 @@
             <praksis.ai.modules>${project.basedir}/../Praksis-Modules-AI</praksis.ai.modules>
             <!-- the ruleset of the maintenance agent -->
             <praksis.agent.ruleset>${project.basedir}/../Praksis-Agent</praksis.agent.ruleset>
+            <!-- the engine of the Claude Shell (installed from Praksis-Shell) and the MCP server,
+                 for the test of the tab with the real engine; skipped if they are not there -->
+            <praksis.shell.engine>${project.basedir}/../Praksis-Shell/praksis-shell-engine/target/praksis-shell-engine-0.1.0-SNAPSHOT.jar</praksis.shell.engine>
+            <praksis.mcp.jar>${project.basedir}/../Praksis-MCP/target/praksis-mcp.jar</praksis.mcp.jar>
             <testfx.visible>${testfx.visible}</testfx.visible>
           </systemPropertyVariables>
         </configuration>
